@@ -57,6 +57,29 @@ public sealed class RunSmokeCheck : MonoBehaviour
         Destroy(image);
         yield return null;
     }
+    private IEnumerator ValidateLaunchIntro(GameBootstrap game)
+    {
+        var intro = GameObject.Find("Launch intro");
+        var pilot = GameObject.Find("Select pilot")?.GetComponent<Button>();
+        Check(intro != null && pilot != null && !pilot.IsInteractable(), "Launch intro blocks menu input at startup");
+        if (intro == null) yield break;
+
+        Check(intro.GetComponentInChildren<Button>(true) == null, "Launch intro has no skip button");
+        float began = Time.realtimeSinceStartup;
+        yield return new WaitForSecondsRealtime(1.24f);
+        yield return Capture("00a-intro-meteor");
+        yield return new WaitForSecondsRealtime(2.16f);
+        yield return Capture("00b-intro-title");
+
+        if (game.TouchControls) ValidateSafeArea("Launch intro", "Starfall title");
+        while (intro != null && intro.activeSelf && Time.realtimeSinceStartup - began < 8f) yield return null;
+
+        float elapsed = Time.realtimeSinceStartup - began;
+        Check(elapsed >= 5.1f && elapsed <= 5.8f, $"Launch intro completes in about 5.5 seconds ({elapsed:F2} s observed)");
+        Check((intro == null || !intro.activeSelf) && pilot != null && pilot.IsInteractable() && game.State == RunState.Menu,
+            "Launch intro ends automatically at the menu");
+    }
+
     private IEnumerator Start()
     {
         yield return null; yield return null;
@@ -68,6 +91,7 @@ public sealed class RunSmokeCheck : MonoBehaviour
         Check(game != null && game.State == RunState.Menu, "Menu initializes");
         var musicKeys = new[] { "music_menu", "music_stage1", "music_stage2", "music_stage3", "music_boss1", "music_boss2", "music_boss3", "music_victory", "music_defeat" };
         Check(musicKeys.All(key => Resources.Load<AudioClip>("Audio/" + key) != null), "All ACE-Step background music clips load");
+        yield return ValidateLaunchIntro(game);
         yield return Capture("01-menu");
         AuditEnglish("menu");
         if (game.TouchControls)
@@ -202,9 +226,15 @@ public sealed class RunSmokeCheck : MonoBehaviour
         var capped = new RunStats();
         for (int i = 0; i < 5; i++) { capped.Weapons[i] = GameRules.MaxWeaponRank; capped.EvolvedWeapons[i] = true; }
         for (int i = 5; i < 15; i++) capped.Ranks[i] = GameRules.MaxRank(i);
-        Check(GameRules.Choices(capped).Count == 3, "Capped upgrade pool still produces three safe recovery options");
-        var reinforcements = GameRules.WeaponChoices(capped);
-        Check(reinforcements.Count == 3 && reinforcements.Select(option => option.Id).SequenceEqual(new[] { -1, -2, -3 }) && reinforcements[0].Description.Contains("伤害 +10%") && reinforcements[1].Description.Contains("攻击速度 +8%") && reinforcements[2].Description.Contains("暴击率 +6%"), "Fully evolved armory offers the three specified armament boosts");
+        Check(GameRules.Choices(capped).Count == 0 && GameRules.WeaponChoices(capped).Count == 0,
+            "A completed armory and capped stats offer no additional choices");
+        capped.Weapons[0] = 1;
+        capped.Ranks[12]--;
+        var remainingUpgrade = GameRules.Choices(capped);
+        Check(remainingUpgrade.Count == 1 && remainingUpgrade[0].Id == 12,
+            "A completed armory offers only uncapped stats, even with weapon ranks remaining");
+        Check(GameRules.MaxRank(11) == 3 && Enumerable.Range(0, 3).Sum(GameRules.PierceUpgradeAtRank) == 3,
+            "Piercing Core awards +1 per rank and caps at rank three");
         float damageCurve = Enumerable.Range(0, GameRules.MaxRank(5)).Sum(GameRules.DamageUpgradeAtRank);
         float hasteCurve = Enumerable.Range(0, GameRules.MaxRank(6)).Sum(GameRules.HasteUpgradeAtRank);
         float speedCurve = Enumerable.Range(0, GameRules.MaxRank(7)).Sum(GameRules.SpeedUpgradeAtRank);
@@ -214,8 +244,8 @@ public sealed class RunSmokeCheck : MonoBehaviour
         float armorCurve = 0f, regenerationCurve = 0f;
         for (int rank = 0; rank < GameRules.MaxRank(13); rank++) armorCurve += GameRules.ArmorUpgradeAtRank(rank);
         for (int rank = 0; rank < GameRules.MaxRank(12); rank++) regenerationCurve += GameRules.RegenerationUpgradeAtRank(rank);
-        Check(armorCurve > .39f && armorCurve < .41f && regenerationCurve > 11.1f && regenerationCurve < 11.3f && GameRules.MaxRank(13) == 5,
-            "Armor and regeneration use the seven-rank xlsm values");
+        Check(armorCurve > .39f && armorCurve < .41f && Mathf.Approximately(regenerationCurve, 7f) && GameRules.MaxRank(12) == 5 && GameRules.MaxRank(13) == 5,
+            "Armor and regeneration cap at five ranks");
         var zones = new RunStats
         {
             DamageBonus = .5f, HasteBonus = .25f, SpeedBonus = .1f,
@@ -285,20 +315,31 @@ public sealed class RunSmokeCheck : MonoBehaviour
         Check(game.State == RunState.Playing && (selectedNewWeapon || selectedEvolution), "Weapon selection unlocks a new weapon or evolves an owned weapon without changing its rank");
         var originalWeapons = (int[])game.Stats.Weapons.Clone();
         var originalEvolvedWeapons = (bool[])game.Stats.EvolvedWeapons.Clone();
-        float baseDamage = game.Stats.Damage, baseHaste = game.Stats.Haste, baseCrit = game.Stats.Crit;
-        for (int i = 0; i < 5; i++) { game.Stats.Weapons[i] = GameRules.MaxWeaponRank; game.Stats.EvolvedWeapons[i] = true; }
-        for (int boost = 0; boost < 3; boost++)
-        {
-            typeof(GameBootstrap).GetProperty("Level").SetValue(game, 7); typeof(GameBootstrap).GetProperty("Xp").SetValue(game, 0);
-            game.AddXp(game.XpNeeded); yield return null;
-            var boosts = (List<UpgradeOption>)choiceField.GetValue(game);
-            Check(boosts.Count == 3 && boosts.Select(option => option.Id).SequenceEqual(new[] { -1, -2, -3 }), "Fully unlocked armory offers three reinforcement choices");
-            Invoke(game, "ChooseUpgrade", boost); yield return null;
-        }
-        Check(Mathf.Approximately(game.Stats.Damage, baseDamage * 1.1f) && Mathf.Approximately(game.Stats.Haste, baseHaste * 1.08f) && Mathf.Approximately(game.Stats.Crit, baseCrit + .06f), "Each armament reinforcement applies its specified stat bonus");
+        var originalRanks = (int[])game.Stats.Ranks.Clone();
+        var levelProperty = typeof(GameBootstrap).GetProperty("Level");
+        var xpProperty = typeof(GameBootstrap).GetProperty("Xp");
+        int originalLevel = game.Level, originalXp = game.Xp;
+        for (int i = 0; i < 5; i++) { game.Stats.Weapons[i] = 1; game.Stats.EvolvedWeapons[i] = true; }
+        levelProperty.SetValue(game, 7); xpProperty.SetValue(game, 0);
+        game.AddXp(game.XpNeeded);
+        var postArmory = (List<UpgradeOption>)choiceField.GetValue(game);
+        Check(game.State == RunState.Upgrade && postArmory.Count > 0 && postArmory.All(option => option.Flow == UpgradeFlow.Normal && option.Id >= 5 && option.Id < 15),
+            "Weapon milestone becomes a normal stat draft when all weapons have evolved");
+        upgradePanelFromGame().SetActive(false);
+        typeof(GameBootstrap).GetProperty("State").SetValue(game, RunState.Playing);
+        Time.timeScale = 1f;
+        for (int i = 5; i < 15; i++) game.Stats.Ranks[i] = GameRules.MaxRank(i);
+        levelProperty.SetValue(game, 11); xpProperty.SetValue(game, 0);
+        game.AddXp(game.XpNeeded + GameRules.XpNeeded(12) + 5);
+        Check(game.Level == 13 && game.Xp == 5 && game.State == RunState.Playing && !upgradePanelFromGame().activeSelf && Time.timeScale == 1f,
+            "Capped upgrades allow queued levels to advance without pausing combat");
+        game.OpenChest();
+        Check(game.State == RunState.Playing && !upgradePanelFromGame().activeSelf, "Field supplies do not open an empty draft after all upgrades are capped");
         Array.Copy(originalWeapons, game.Stats.Weapons, originalWeapons.Length);
         Array.Copy(originalEvolvedWeapons, game.Stats.EvolvedWeapons, originalEvolvedWeapons.Length);
-        game.Stats.BoostDamageMultiplier = 1f; game.Stats.BoostHasteMultiplier = 1f; game.Stats.Crit = baseCrit;
+        Array.Copy(originalRanks, game.Stats.Ranks, originalRanks.Length);
+        levelProperty.SetValue(game, originalLevel); xpProperty.SetValue(game, originalXp);
+        GameObject upgradePanelFromGame() => (GameObject)typeof(GameBootstrap).GetField("upgradePanel", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(game);
         int health = game.Player.Health; game.Player.Dash(Vector2.up); game.Player.TakeDamage(20);
         Check(game.Player.Health == health && !game.Player.DashReady, "Dash grants invulnerability and enters cooldown");
         Check(Mathf.Approximately(game.Player.DashCooldownMax, 3.84f), "Low-mobility pilot (2) has a 20% longer dash cooldown");
@@ -374,6 +415,7 @@ public sealed class RunSmokeCheck : MonoBehaviour
                 PlayerActor.PrioritizeBossTarget(targetOrder, game.Boss, playerPosition, GameRules.AutoTargetRange);
                 Check(nearbyBossFirst && targetOrder[0] == stageOneMob, "Auto-target prioritizes a nearby boss and falls back to the nearest enemy when the boss is far");
                 game.Boss.transform.position = bossPosition;
+                typeof(EnemyActor).GetField("spawnDelay", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(stageOneMob, 15f);
             }
             game.Boss.Hit(game.Boss.MaxHealth / 2 + 20, false, Vector2.zero);
             yield return new WaitForSeconds(.2f);
@@ -399,10 +441,12 @@ public sealed class RunSmokeCheck : MonoBehaviour
             Check(Mathf.Approximately(game.Stats.Damage, damageBeforeReward * 1.30f) && Mathf.Approximately(game.Stats.Haste, hasteBeforeReward * 1.20f) && Mathf.Approximately(game.Stats.Crit, critBeforeReward + .20f) && game.Stats.MaxHealth == maxHealthBeforeReward && game.Player.Health == game.Player.MaxHealth, "Overload core multiplies final damage +30%, haste +20% and adds +20% critical chance");
             Check(game.BossTransitionRemaining >= GameRules.StageTwoIntermission - 1 && game.BossesDefeated == 1, "Core selection begins a two-minute tier-two minion phase");
             Check(game.ArenaStage == 2 && arenaFloor.sprite.texture == Resources.Load<Texture2D>("Art/Arena/arena-floor-stage2"), "Defeating the first boss switches to the stage-two arena art");
-            Invoke(game, "SpawnEnemy", EnemyKind.Grunt, testMobPosition);
-            var stageTwoMob = game.Nearby(testMobPosition, .05f).FirstOrDefault();
-            int stageTwoMobHealth = stageTwoMob != null ? stageTwoMob.MaxHealth : 0;
-            Check(stageTwoMobHealth > stageOneMobHealth && stageTwoMobHealth <= Mathf.CeilToInt(stageOneMobHealth * 1.5f), "Stage two minions strengthen without an excessive jump");
+            Check(stageOneMob != null && stageOneMob.MaxHealth == Mathf.RoundToInt(stageOneMobHealth * 1.10f), "Stage two increases surviving minion health by 10 percent");
+            Vector2 stageTwoProbe = testMobPosition + Vector2.right;
+            Invoke(game, "SpawnEnemy", EnemyKind.Grunt, stageTwoProbe);
+            var stageTwoMob = game.Nearby(stageTwoProbe, .05f).FirstOrDefault();
+            int stageTwoBaseHealth = Mathf.RoundToInt(22 * GameRules.EnemyTimeMultiplier(game.Elapsed) * GameRules.BossEnemyMultiplier(1) * GameRules.EnemyStageHealthMultiplier(1));
+            Check(stageTwoMob != null && stageTwoMob.MaxHealth == Mathf.RoundToInt(stageTwoBaseHealth * 1.10f), "Stage two minions spawn with 10 percent extra health");
             typeof(GameBootstrap).GetField("bossTransitionTimer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(game, .18f);
             float wait = 0;
             while (game.Boss == null && wait < 7)
@@ -432,9 +476,11 @@ public sealed class RunSmokeCheck : MonoBehaviour
             Check(game.Stats.MaxHealth == phoenixHealthBefore + 30 && Mathf.Approximately(game.Stats.Armor, phoenixArmorBefore + .10f) && Mathf.Approximately(game.Stats.Regeneration, phoenixRegenBefore + 2f) && Mathf.Approximately(game.Stats.DamageImmunityChance, phoenixImmunityBefore + .30f), "Phoenix protocol grants all four specified defensive effects");
             Check(game.BossTransitionRemaining >= GameRules.StageThreeIntermission - 1, "Second core selection begins a two-and-a-half-minute tier-three minion phase");
             Check(game.ArenaStage == 3 && arenaFloor.sprite.texture == Resources.Load<Texture2D>("Art/Arena/arena-floor-stage3"), "Defeating the second boss switches to the stage-three arena art");
-            Invoke(game, "SpawnEnemy", EnemyKind.Grunt, testMobPosition);
-            var stageThreeMob = game.Nearby(testMobPosition, .05f).FirstOrDefault();
-            Check(stageThreeMob != null && stageThreeMob.MaxHealth > stageTwoMobHealth && stageThreeMob.MaxHealth <= Mathf.CeilToInt(stageTwoMobHealth * 1.9f), "Stage three minions grow steadily again");
+            Vector2 stageThreeProbe = testMobPosition + Vector2.up;
+            Invoke(game, "SpawnEnemy", EnemyKind.Grunt, stageThreeProbe);
+            var stageThreeMob = game.Nearby(stageThreeProbe, .05f).FirstOrDefault();
+            int stageThreeBaseHealth = Mathf.RoundToInt(22 * GameRules.EnemyTimeMultiplier(game.Elapsed) * GameRules.BossEnemyMultiplier(2) * GameRules.EnemyStageHealthMultiplier(2));
+            Check(stageThreeMob != null && stageThreeMob.MaxHealth == Mathf.RoundToInt(stageThreeBaseHealth * 1.30f), "Stage three minions spawn with 30 percent extra health");
             typeof(GameBootstrap).GetField("bossTransitionTimer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(game, .18f);
             wait = 0;
             while (game.Boss == null && wait < 7)
@@ -456,11 +502,24 @@ public sealed class RunSmokeCheck : MonoBehaviour
             if (game.Boss != null) game.Boss.Hit(1000000, true, Vector2.zero);
             yield return null;
             Check(game.Boss == null && game.BossesDefeated == 3, "Final boss dies without opening a core draft");
-            yield return new WaitForSecondsRealtime(1.35f);
-            Check(game.State != RunState.Upgrade && game.State == RunState.Playing, "Final boss skips the core draft");
-            yield return new WaitForSecondsRealtime(.8f);
-            Check(game.BossesDefeated == 3 && game.State == RunState.Victory && Time.timeScale == 0, "Defeating the final boss ends the run directly");
+            Check(GameObject.Find("Victory sequence") != null && !game.IsCombatActive,
+                "Final boss starts the victory sequence and stops combat");
+            float healthAtClear = game.Player.Health;
+            game.Player.TakeDamage(1000000);
+            Check(game.Player.Health == healthAtClear, "Player cannot take damage during the victory sequence");
+            yield return new WaitForSecondsRealtime(1.10f);
+            yield return Capture("05a-victory-sequence");
+            AuditEnglish("victory-sequence");
+            if (game.TouchControls)
+                ValidateSafeArea("Victory sequence", "Victory sequence title", "Victory sequence subtitle");
+            Check(game.State == RunState.Playing, "Final boss skips the core draft");
+            float victoryDeadline = Time.realtimeSinceStartup + 2f;
+            while (GameObject.Find("Victory sequence") != null && Time.realtimeSinceStartup < victoryDeadline) yield return null;
+            Check(GameObject.Find("Victory sequence") == null && game.BossesDefeated == 3 &&
+                game.State == RunState.Victory && Time.timeScale == 0, "Victory sequence finishes at the results screen");
             Check(!game.HasClaimedBossCore(2), "Final boss no longer awards a third core");
+            var playAgain = GameObject.Find("Play again")?.GetComponent<Button>();
+            Check(playAgain != null && playAgain.IsInteractable(), "Victory results accept input after the fade");
             CheckResultLayout("Victory");
             yield return Capture("05-victory");
         AuditEnglish("victory");
@@ -468,6 +527,7 @@ public sealed class RunSmokeCheck : MonoBehaviour
         Invoke(game, "RestartRun"); yield return new WaitForSecondsRealtime(.7f);
         game = GameBootstrap.Game;
         Check(game != null && game.State == RunState.Menu && game.Player == null, "Scene restart recreates menu cleanly");
+        Check(GameObject.Find("Launch intro") == null, "Scene restart does not replay the launch intro");
         game.StartRun(); yield return new WaitForSeconds(.1f);
         game.Player.TakeDamage(100000);
         yield return new WaitForSecondsRealtime(.35f);

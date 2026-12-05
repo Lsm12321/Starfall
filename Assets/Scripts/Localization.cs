@@ -12,6 +12,8 @@ public static class Localization
     private static readonly Dictionary<string, string> Exact = new Dictionary<string, string>
     {
         // Menu / shell
+        { "航道已开启", "THE WAY IS OPEN" },
+        { "星陨 · 最后的微光", "THE LAST LIGHT" },
         { "收集星尘，组合武器，穿过不断增强的敌潮，击败苏醒的遗迹守望者。", "Collect stardust, combine weapons, survive the growing swarm, and defeat the awakened ruins wardens." },
         { "选择驾驶员  /  SELECT PILOT", "SELECT PILOT" },
         { "选择角色", "SELECT CHARACTER" },
@@ -85,7 +87,7 @@ public static class Localization
         { "左侧任意位置拖动移动 右下按钮冲刺 武器自动攻击", "Drag anywhere left to move     Dash right     Auto attack" },
         { "左侧拖动 移动 右下按钮冲刺 武器自动攻击", "Drag left to move     Dash button right     Auto attack" },
         { "左侧拖动 移动 右下按钮 冲刺 武器自动攻击", "Drag left to move     Dash button right     Auto attack" },
-        { "新武器 · 武器进化", "NEW WEAPONS · EVOLUTIONS" }, { "战地补给", "FIELD SUPPLY" }, { "属性模块与武器技能", "STAT MODULES + WEAPON SKILLS" },
+        { "新武器 · 武器进化", "NEW WEAPONS · EVOLUTIONS" }, { "属性模块", "STAT MODULES" }, { "战地补给", "FIELD SUPPLY" }, { "属性模块与武器技能", "STAT MODULES + WEAPON SKILLS" },
         { "强敌接近  /  BOSS INCOMING", "BOSS INCOMING" },
 
         // HUD / upgrades
@@ -106,8 +108,8 @@ public static class Localization
         { "扇形投射多枚高热弹体，适合清理近距离敌潮。", "Fires a wide spread of projectiles." },
         { "轨道刃围绕驾驶员旋转，接触敌人并可消除弹幕。", "Orbiting blades circle the pilot, damaging enemies and clearing projectiles." },
         { "枚光刃环绕身体旋转，命中造成伤害并消除弹幕。", "Blades orbit and clear projectiles." },
-        { "电弧在敌群间跳跃，首个目标额外承受 30% 伤害。", "Arcs jump; first target takes +30%." },
-        { "电弧在敌群之间跳跃，连续打击多个目标，首个目标额外承受 30% 伤害。", "Arcs jump; first target takes +30%." },
+        { "电弧在敌群间跳跃，首个目标额外承受 50% 伤害。", "Arcs jump; first target takes +50%." },
+        { "电弧在敌群之间跳跃，连续打击多个目标，首个目标额外承受 50% 伤害。", "Arcs jump; first target takes +50%." },
         { "狙击式冰晶长枪，贯穿并施加霜缓。", "Pierces and chills enemies." },
         { "狙击式冰晶长枪，长弹体高速贯穿并施加霜缓。", "Pierces and chills enemies." },
         { "发射三颗子弹，火力覆盖更密集", "Fires three bullets for denser coverage" },
@@ -169,7 +171,7 @@ public static class Localization
         "受到的伤害降低", "子弹穿透数", "全部武器伤害", "并", "上限",
         "自动锁定最近目标，发射星弧脉冲。", "扇形投射", "枚弹体，适合清理近身敌潮。",
         "光刃环绕身体旋转，命中造成伤害并消除弹幕。", "轨道刃围绕驾驶员旋转，接触敌人并可消除弹幕。",
-        "电弧在敌群间跳跃，首个目标额外承受 30% 伤害。", "狙击式冰晶长枪，贯穿并施加霜缓。",
+        "电弧在敌群间跳跃，首个目标额外承受 50% 伤害。", "狙击式冰晶长枪，贯穿并施加霜缓。",
         "全部武器攻击速度", "最终攻速", "最终伤害", "攻击速度", "伤害", "攻速", "暴击伤害", "暴击率", "暴击", "护甲", "生命上限", "生命",
         "移动速度", "每秒回复", "每秒恢复", "拾取范围", "经验拾取范围", "穿透", "霜缓", "间隔", "弹体", "单次命中", "每发", "命中间隔", "连锁", "目标", "子弹", "枚", "个",
         "恢复", "点生命", "秒", "米", "级", "强化", "武器升至", "武器进阶", "新武器解锁", "已进化", "未解锁", "剩余", "唯一核心", "还可选择", "种",
@@ -211,7 +213,7 @@ public static class Localization
         { "扇形投射", "Fires a fan of " }, { "枚弹体，适合清理近身敌潮。", "projectiles, ideal for clearing close swarms." },
         { "光刃环绕身体旋转，命中造成伤害并消除弹幕。", " blades orbit the pilot, damaging enemies and clearing projectiles." },
         { "轨道刃围绕驾驶员旋转，接触敌人并可消除弹幕。", "Orbiting blades circle the pilot, damaging enemies and clearing projectiles." },
-        { "电弧在敌群间跳跃，首个目标额外承受 30% 伤害。", "Arcs jump between enemies; the first target takes 30% extra damage." },
+        { "电弧在敌群间跳跃，首个目标额外承受 50% 伤害。", "Arcs jump between enemies; the first target takes 50% extra damage." },
         { "狙击式冰晶长枪，贯穿并施加霜缓。", "A sniper-style cryo lance that pierces and chills." },
         { "全部武器攻击速度", "All weapon attack speed " }, { "最终攻速", "Final attack speed " }, { "最终伤害", "Final damage " },
         { "攻击速度", "Attack speed " }, { "伤害", "Damage " }, { "攻速", "ATK SPD " }, { "暴击伤害", "Crit damage " }, { "暴击率", "Crit " }, { "暴击", "Crit " },

@@ -25,7 +25,7 @@ public sealed class PlayerActor : MonoBehaviour
 
     private void Awake()
     {
-        shadow = Effects.Sprite("Hero shadow", transform, GameBootstrap.Game.Shape("circle"), new Color(0, 0, 0, .28f), new Vector3(0, -.22f, .1f), new Vector3(.95f, .4f, 1), -1).transform;
+        shadow = Effects.Sprite("Hero shadow", transform, GameBootstrap.Game.Shape("circle"), new Color(0, 0, 0, .28f), new Vector3(0, -.32f, .1f), new Vector3(.95f, .4f, 1), -1).transform;
         body = new GameObject("Animated body").transform; body.SetParent(transform, false);
         Color accent = GameBootstrap.Game.CurrentCharacter.Accent;
         resonance = Effects.Sprite("Pilot resonance", transform, GameBootstrap.Game.Shape("circle"), new Color(accent.r, accent.g, accent.b, .18f), new Vector3(0, -.02f, .02f), new Vector3(1.35f, 1.35f, 1), 2);
@@ -37,7 +37,7 @@ public sealed class PlayerActor : MonoBehaviour
     private void Update()
     {
         var game = GameBootstrap.Game;
-        if (game.State != RunState.Playing || health <= 0f) return;
+        if (!game.IsCombatActive || health <= 0f) return;
         float delta = Time.deltaTime;
         Vector2 input = new Vector2(Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow) ? 1 : Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow) ? -1 : 0,
             Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow) ? 1 : Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow) ? -1 : 0).normalized;
@@ -59,6 +59,7 @@ public sealed class PlayerActor : MonoBehaviour
         health = Mathf.Min(MaxHealth, health + game.Stats.Regeneration * delta);
         for (int i = 0; i < timers.Length; i++) timers[i] -= delta;
         FireWeapons();
+        FireArc(game);
         UpdateBlades(delta);
     }
 
@@ -112,29 +113,6 @@ public sealed class PlayerActor : MonoBehaviour
             else Effects.Burst(transform.position + (Vector3)targetDirection * .4f, GameRules.Gold, 3, .08f);
             SoundBank.Play(SoundCue.Scatter, .16f);
         }
-        int arc = stats.Weapons[3];
-        if (arc > 0 && timers[3] <= 0)
-        {
-            timers[3] = GameRules.ArcInterval(arc, stats.Haste);
-            Vector3 previous = transform.position;
-            int baseCount = GameRules.ArcTargets(arc);
-            int count = Mathf.Min(targets.Count, stats.EvolvedWeapons[3] ? baseCount + 2 : baseCount);
-            float arcPower = stats.EvolvedWeapons[3] ? GameRules.ArcDamage(arc) * baseCount / Mathf.Max(1, count) * 1.5f : GameRules.ArcDamage(arc);
-            for (int i = 0; i < count; i++)
-            {
-                var enemy = targets[i]; if (enemy == null || Vector3.Distance(previous, enemy.transform.position) > 8) continue;
-                if (stats.EvolvedWeapons[3]) Effects.EvolvedArc(previous, enemy.transform.position, i);
-                else Effects.Arc(previous, enemy.transform.position, new Color(.46f, .77f, 1f));
-                bool critical;
-                float power = i == 0 ? arcPower * GameRules.ArcFirstTargetBonus : arcPower;
-                int arcDamage = stats.RollDamage(power * stats.LightningDamage, out critical);
-                int arcDealt = Mathf.Min(arcDamage, Mathf.Max(0, enemy.Health));
-                enemy.Hit(arcDamage, critical, Vector2.zero, stats.EvolvedWeapons[3]);
-                game.TrackWeaponDamage(3, arcDealt);
-                previous = enemy.transform.position;
-            }
-            SoundBank.Play(SoundCue.Arc, .16f);
-        }
         int cryo = stats.Weapons[4];
         if (cryo > 0 && timers[4] <= 0)
         {
@@ -150,6 +128,61 @@ public sealed class PlayerActor : MonoBehaviour
             }
             SoundBank.Play(SoundCue.Scatter, .12f);
         }
+    }
+
+    private void FireArc(GameBootstrap game)
+    {
+        var stats = game.Stats;
+        int level = stats.Weapons[3];
+        if (level == 0 || timers[3] > 0 || !game.IsCombatActive) return;
+
+        bool evolved = stats.EvolvedWeapons[3];
+        float hopRange = evolved ? GameRules.ArcEvolvedHopRange : GameRules.ArcHopRange;
+        float power = GameRules.ArcHitPower(level, evolved) * stats.LightningDamage;
+        int maxTargets = GameRules.ArcMaxTargets(level, evolved);
+        Vector3 previous = transform.position;
+        // Search beyond the initial radius so later hops can reach enemies near a hit target.
+        var candidates = game.Nearby(previous, GameRules.ArcAcquireRange + hopRange * (maxTargets - 1), int.MaxValue, false);
+        for (int hit = 0; hit < maxTargets && game.IsCombatActive; hit++)
+        {
+            float range = hit == 0 ? GameRules.ArcAcquireRange : hopRange;
+            EnemyActor boss = hit == 0 ? game.Boss : null;
+            int index = FindArcTarget(candidates, previous, range, boss);
+            if (index < 0) break;
+
+            var enemy = candidates[index];
+            candidates.RemoveAt(index);
+            Vector3 position = enemy.transform.position;
+            if (hit == 0)
+            {
+                timers[3] = GameRules.ArcInterval(level, stats.Haste);
+                SoundBank.Play(SoundCue.Arc, .16f);
+            }
+            if (evolved) Effects.EvolvedArc(previous, position, hit);
+            else Effects.Arc(previous, position, new Color(.46f, .77f, 1f));
+            int damage = stats.RollDamage(hit == 0 ? power * GameRules.ArcFirstTargetBonus : power, out bool critical);
+            int dealt = Mathf.Min(damage, enemy.Health);
+            enemy.Hit(damage, critical, Vector2.zero, evolved);
+            game.TrackWeaponDamage(3, dealt);
+            previous = position;
+        }
+    }
+
+    private static int FindArcTarget(List<EnemyActor> candidates, Vector3 origin, float range, EnemyActor priority)
+    {
+        int closest = -1;
+        float closestDistance = range * range;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            var enemy = candidates[i];
+            if (enemy == null || !enemy.CanReceiveHits) continue;
+            float distance = (enemy.transform.position - origin).sqrMagnitude;
+            if (enemy == priority && distance <= range * range) return i;
+            if (distance > closestDistance) continue;
+            closest = i;
+            closestDistance = distance;
+        }
+        return closest;
     }
 
     internal static void PrioritizeBossTarget(List<EnemyActor> targets, EnemyActor boss, Vector2 playerPosition, float priorityRange)
@@ -232,7 +265,7 @@ public sealed class PlayerActor : MonoBehaviour
 
     public void TakeDamage(int amount)
     {
-        if (health <= 0f || Invincible || GameBootstrap.Game.State != RunState.Playing) return;
+        if (health <= 0f || Invincible || !GameBootstrap.Game.IsCombatActive) return;
         var game = GameBootstrap.Game;
         if (game.Stats.DamageImmunityChance > 0 && GameRules.RollDamageImmunity(game.Stats.DamageImmunityChance))
         {
@@ -267,18 +300,20 @@ public sealed class EnemyActor : MonoBehaviour
     public bool PhaseTwo => Kind == EnemyKind.Boss && Health <= MaxHealth * .5f;
     public bool IsChilled => slowUntil > Time.time;
     public float Radius { get; private set; }
-    private float speed, spawnDelay = .6f, fireTimer = 1.5f, ringTimer = 3f, contactTimer, flashTimer, chargeTimer = 6f, chargeWarn, chargeTime, eliteAttackTimer = 3.3f, eliteWarn, eliteDash, echoTimer = 7.5f, echoWarn, slowUntil, slowMultiplier = 1f, slowDamageTimer, slowDamageInterval = .25f, difficultyFactor = 1f;
+    private float speed, spawnDelay = .6f, fireTimer = 1.5f, ringTimer = 3f, contactTimer, hitFlashUntil, chargeTimer = 6f, chargeWarn, chargeTime, eliteAttackTimer = 3.3f, eliteWarn, eliteDash, echoTimer = 7.5f, echoWarn, slowUntil, slowMultiplier = 1f, slowDamageTimer, slowDamageInterval = .25f, difficultyFactor = 1f;
     private int slowDamage;
     private bool slowDamageUsesEvolutionVisual;
-    private int xp, touchDamage;
+    private int xp, touchDamage, baseMaxHealth;
     private int attackPattern;
     private bool dead, announced, echoRelocated;
     private Vector2 recoil, chargeDirection, eliteDirection, echoDestination;
-    private SpriteRenderer visual, shadow;
+    private SpriteRenderer visual;
     private Color tint;
-    private Color BodyTint => BossStage == 1 ? Color.white : tint;
+    private Color BodyTint => Kind == EnemyKind.Boss ? Color.white : tint;
+    private Color HitTint => Kind == EnemyKind.Boss ? GameRules.Pink : new Color(1f, .95f, .95f);
+    internal bool CanReceiveHits => !dead && spawnDelay <= 0f;
 
-    public void Setup(EnemyKind kind, Vector2 position, float difficulty, int bossStage = 0, float attackScale = 1f)
+    public void Setup(EnemyKind kind, Vector2 position, float difficulty, int bossStage = 0, float attackScale = 1f, float healthMultiplier = 1f)
     {
         Kind = kind; transform.position = GameRules.Clamp(position);
         BossStage = kind == EnemyKind.Boss ? Mathf.Clamp(bossStage, 1, GameRules.BossCount) : 0;
@@ -308,22 +343,38 @@ public sealed class EnemyActor : MonoBehaviour
                 tint = GameRules.BossColor(BossStage);
                 break;
         }
+        baseMaxHealth = MaxHealth;
         Health = MaxHealth;
+        SetStageHealthBonus(healthMultiplier);
         if (kind != EnemyKind.Boss)
         {
             difficultyFactor = difficulty * attackScale;
             speed *= Mathf.Lerp(1f, 1.32f, Mathf.Clamp01((difficulty - 1f) / 2.2f));
             touchDamage = Mathf.Max(1, Mathf.RoundToInt(touchDamage * difficulty * attackScale));
         }
-        shadow = Effects.Sprite("Enemy shadow", transform, GameBootstrap.Game.Shape("circle"), new Color(0, 0, 0, .3f), new Vector3(0, -.25f, .1f), new Vector3(Radius * 2.1f, Radius * .75f, 1), 0);
-        visual = Effects.Sprite("Enemy body", transform, GameBootstrap.Game.GetSprite("starfall_" + asset), BodyTint, Vector3.zero, Vector3.one * scale, 8);
+        var game = GameBootstrap.Game;
+        var sprite = game.GetSprite("starfall_" + asset);
+        visual = Effects.Sprite("Enemy body", transform, sprite, BodyTint, Vector3.zero, Vector3.one * scale, 8);
+        float footOffset = BossStage == 1 ? .47f : BossStage > 1 ? .34f : .25f;
+        float shadowWidth = Mathf.Min(Radius * 1.7f, sprite.bounds.size.x * scale * .54f);
+        Effects.Sprite("Enemy shadow", transform, game.Shape("contact_shadow"), new Color(0, 0, 0, .72f),
+            new Vector3(0, -sprite.bounds.size.y * scale * footOffset, .1f), new Vector3(shadowWidth, shadowWidth * .32f, 1), 0);
         Effects.Ring(transform.position, kind == EnemyKind.Boss ? tint : new Color(1, .45f, .3f), Radius * 1.5f, spawnDelay);
+    }
+
+    internal void SetStageHealthBonus(float multiplier)
+    {
+        if (Kind == EnemyKind.Boss || dead) return;
+        int nextHealth = Mathf.RoundToInt(baseMaxHealth * multiplier);
+        if (nextHealth == MaxHealth) return;
+        Health = Mathf.Clamp(Mathf.RoundToInt(Health * (float)nextHealth / MaxHealth), 1, nextHealth);
+        MaxHealth = nextHealth;
     }
 
     private void Update()
     {
         var game = GameBootstrap.Game;
-        if (dead || game.State != RunState.Playing || game.Player == null) return;
+        if (dead || !game.IsCombatActive || game.Player == null) return;
         float dt = Time.deltaTime; spawnDelay -= dt;
         if (spawnDelay > 0)
         {
@@ -421,10 +472,10 @@ public sealed class EnemyActor : MonoBehaviour
         position += toward * motion * dt + recoil * dt + (Kind == EnemyKind.Boss ? Vector2.zero : game.Separation(this) * dt); recoil = Vector2.Lerp(recoil, Vector2.zero, dt * 12);
         transform.position = GameRules.Clamp(position);
         visual.transform.localPosition = IsAnchored ? Vector3.zero : new Vector3(0, Mathf.Sin(Time.time * (Kind == EnemyKind.Runner || Kind == EnemyKind.NovaReaver ? 15 : 5) + GetInstanceID()) * .04f, 0);
-        visual.flipX = toward.x < 0; flashTimer -= dt;
+        visual.flipX = toward.x < 0;
         Color bodyTint = BodyTint;
-        if (flashTimer > 0)
-            visual.color = BossStage == 1 ? GameRules.Pink : new Color(1f, .95f, .95f);
+        if (Time.time < hitFlashUntil)
+            visual.color = HitTint;
         else if (eliteWarn > 0)
             visual.color = Color.Lerp(bodyTint, GameRules.Pink, Mathf.PingPong(Time.time * 8, 1));
         else
@@ -625,8 +676,11 @@ public sealed class EnemyActor : MonoBehaviour
 
     public void Hit(int amount, bool critical, Vector2 knockback, bool evolvedImpact = false)
     {
-        if (dead || spawnDelay > 0) return;
-        Health -= amount; flashTimer = .09f; recoil += knockback * (Kind == EnemyKind.Boss ? 0 : 12);
+        if (!CanReceiveHits || !GameBootstrap.Game.IsCombatActive) return;
+        Health -= amount;
+        hitFlashUntil = Time.time + .09f;
+        visual.color = HitTint;
+        recoil += knockback * (Kind == EnemyKind.Boss ? 0 : 12);
         Effects.FloatingNumber(transform.position + Vector3.up * .65f, amount.ToString(), critical ? GameRules.Gold : Color.white, critical);
         if (!evolvedImpact) Effects.Burst(transform.position, critical ? GameRules.Gold : GameRules.Cyan, 3, .05f);
         if (Health > 0) return;
@@ -752,7 +806,7 @@ public sealed class Projectile : MonoBehaviour
 
     private void Update()
     {
-        var game = GameBootstrap.Game; if (game.State != RunState.Playing) return;
+        var game = GameBootstrap.Game; if (!game.IsCombatActive) return;
         Vector2 previous = transform.position; Vector2 next = previous + velocity * Time.deltaTime;
         transform.position = next; lifetime -= Time.deltaTime;
         if (lifetime <= 0 || Mathf.Abs(next.x) > GameRules.HalfWidth + 3 || Mathf.Abs(next.y) > GameRules.HalfHeight + 3) { Release(); return; }
@@ -798,7 +852,7 @@ public sealed class XpPickup : MonoBehaviour
     private void Update()
     {
         var game = GameBootstrap.Game;
-        if (game.State != RunState.Playing || game.Player == null) return;
+        if (!game.IsCombatActive || game.Player == null) return;
         Vector2 player = game.Player.transform.position; float distance = Vector2.Distance(player, transform.position);
         if (distance < (healing ? 1.6f : game.Stats.Magnet)) attracted = true;
         if (attracted) transform.position = Vector2.MoveTowards(transform.position, player, (10f + distance * 2) * Time.deltaTime);
@@ -815,15 +869,13 @@ public sealed class SupplyChest : MonoBehaviour
 {
     private void Awake()
     {
-        Effects.Sprite("Cache shadow", transform, GameBootstrap.Game.Shape("circle"), new Color(0, 0, 0, .4f), new Vector3(0, -.18f, .1f), new Vector3(1, .4f, 1), 0);
-        Effects.Sprite("Cache", transform, GameBootstrap.Game.Shape("square"), GameRules.Gold, Vector3.zero, new Vector3(.6f, .46f, 1), 4);
-        Effects.Sprite("Cache band", transform, GameBootstrap.Game.Shape("square"), new Color(.16f, .2f, .24f), Vector3.zero, new Vector3(.13f, .49f, 1), 5);
+        Effects.Sprite("Cache", transform, GameBootstrap.Game.Shape("four_point_star"), GameRules.Gold, Vector3.zero, new Vector3(.72f, .72f, 1), 4);
         Effects.Ring(transform.position, GameRules.Gold, 1.4f, .7f);
     }
     private void Update()
     {
         var game = GameBootstrap.Game;
-        if (game.State != RunState.Playing || game.Player == null) return;
+        if (!game.IsCombatActive || game.Player == null) return;
         transform.rotation = Quaternion.Euler(0, 0, Mathf.Sin(Time.time * 2) * 4);
         if (Vector2.Distance(transform.position, game.Player.transform.position) < .85f) { game.OpenChest(); Effects.Burst(transform.position, GameRules.Gold, 16, .12f); Destroy(gameObject); }
     }

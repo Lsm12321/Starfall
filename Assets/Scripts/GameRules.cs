@@ -127,9 +127,13 @@ public static class GameRules
     public const int WeaponChoiceInterval = 4;
     public const int MaxWeaponRank = 5;
     public const int MaxUpgradeRank = 7;
-    public const int MaxPierceRank = 4;
+    public const int MaxPierceRank = 3;
+    public const int MaxRegenerationRank = 5;
     public const float OrbitHitInterval = .38f;
-    public const float ArcFirstTargetBonus = 1.3f;
+    public const float ArcFirstTargetBonus = 1.5f;
+    public const float ArcAcquireRange = 14f;
+    public const float ArcHopRange = 10f;
+    public const float ArcEvolvedHopRange = 12f;
     public const float OrbitHitIntervalEvolved = .32f;
     public const float AutoTargetRange = 12f;
 
@@ -140,8 +144,8 @@ public static class GameRules
     private static readonly float[] CritDamageUpgradeValues = { .20f, .20f, .25f, .25f, .30f, .30f, .40f };
     private static readonly float[] MagnetUpgradeValues = { 1.5f, 2f, 2.5f };
     private static readonly float[] CritUpgradeValues = { .10f, .12f, .14f, .16f, .18f, .21f, .25f };
-    private static readonly int[] PierceUpgradeValues = { 1, 1, 1, 2 };
-    private static readonly float[] RegenerationUpgradeValues = { 1f, 1.2f, 1.4f, 1.6f, 1.8f, 2f, 2.2f };
+    private static readonly int[] PierceUpgradeValues = { 1, 1, 1 };
+    private static readonly float[] RegenerationUpgradeValues = { 1f, 1.2f, 1.4f, 1.6f, 1.8f };
     private static readonly float[] ArmorUpgradeValues = { .08f, .08f, .08f, .08f, .08f, .08f, .08f };
     private static readonly int[] MaxHealthUpgradeValues = { 20, 24, 28, 32, 36, 40, 44 };
     private static readonly int[] MaxHealthHealValues = { 40, 48, 56, 64, 72, 80, 88 };
@@ -224,6 +228,7 @@ public static class GameRules
     }
     public static float EnemyStageAttackMultiplier(int defeatedBosses) => defeatedBosses >= 2 ? .8f : 1f;
     public static float EnemyStageHealthMultiplier(int defeatedBosses) => defeatedBosses >= 2 ? 1.95f : 1f + Mathf.Clamp(defeatedBosses, 0, BossCount - 1) * .2f;
+    public static float StageMinionHealthBonus(int stage) => stage >= 3 ? 1.30f : stage == 2 ? 1.10f : 1f;
     public static float BossEnemyMultiplier(int defeatedBosses)
     { return 1f + Mathf.Clamp(defeatedBosses, 0, BossCount - 1) * .12f; }
     public static float EnemySpawnInterval(float elapsed, int defeatedBosses)
@@ -239,7 +244,7 @@ public static class GameRules
     { return 1f + Mathf.Clamp(stage - 1, 0, BossCount - 1) * .85f; }
     public static float BossAttackMultiplier(int stage)
     { return stage >= 3 ? 1.4f : 1f + Mathf.Clamp(stage - 1, 0, BossCount - 1) * .32f; }
-    public static int MaxRank(int id) => id == 7 ? SpeedUpgradeValues.Length : id == 11 ? MaxPierceRank : id == 9 ? 3 : id == 13 ? 5 : MaxUpgradeRank;
+    public static int MaxRank(int id) => id == 7 ? SpeedUpgradeValues.Length : id == 11 ? MaxPierceRank : id == 9 ? 3 : id == 12 ? MaxRegenerationRank : id == 13 ? 5 : MaxUpgradeRank;
     private static float ValueAt(float[] values, int rank) => values[Mathf.Clamp(rank, 0, values.Length - 1)];
     private static int ValueAt(int[] values, int rank) => values[Mathf.Clamp(rank, 0, values.Length - 1)];
     public static float DamageUpgradeAtRank(int rank) => ValueAt(DamageUpgradeValues, rank);
@@ -276,12 +281,20 @@ public static class GameRules
     public static int ScatterDamage(int level) => ValueAt(ScatterDamageValues, level - 1);
     public static int OrbitBlades(int level) => 3 + Mathf.Max(0, (level - 1) / 2);
     public static int OrbitDamage(int level) => WeaponRankDamage(20, 5, level);
-    public static float OrbitSpeed(int level) => 140 + level * 3 + level * Mathf.Max(0, level - 1) * .5f;
+    public static float OrbitSpeed(int level) => 120 + (Mathf.Clamp(level, 1, MaxWeaponRank) - 1) * 5;
     public static float OrbitDpsBudget(int level) => OrbitDamage(level) * Mathf.Min(1f / OrbitHitInterval, OrbitBlades(level) * OrbitSpeed(level) / 360f);
     public static float ArcInterval(int level, float haste) => Mathf.Max(.62f, (2.15f - level * .15f - level * Mathf.Max(0, level - 1) * .012f) / haste);
     public static int ArcTargets(int level) => 2 + level;
-    private static readonly int[] ArcDamageValues = { 20, 25, 31, 38, 46 };
+    private static readonly int[] ArcDamageValues = { 23, 29, 36, 44, 53 };
     public static int ArcDamage(int level) => ValueAt(ArcDamageValues, level - 1);
+    public static int ArcMaxTargets(int level, bool evolved) => ArcTargets(level) + (evolved ? 2 : 0);
+    public static float ArcHitPower(int level, bool evolved)
+    {
+        if (!evolved) return ArcDamage(level);
+        // The old full-chain budget used integer division before the evolution multiplier.
+        int fullChainShare = ArcDamage(level) * ArcTargets(level) / ArcMaxTargets(level, true);
+        return fullChainShare * 1.5f;
+    }
     private static readonly float[] CryoIntervalValues = { 1.4f, 1.3f, 1.19f, 1.02f, .9f };
     public static float CryoInterval(int level, float haste) => ValueAt(CryoIntervalValues, level - 1) / Mathf.Max(.1f, haste);
     public static float CryoProjectileSpeed(int level) => 18f + Mathf.Clamp(level - 1, 0, MaxWeaponRank - 1) * 1.1f;
@@ -327,11 +340,22 @@ public static class GameRules
         }
     }
 
+    public static bool AllWeaponsEvolved(RunStats stats)
+    {
+        for (int i = 0; i < stats.Weapons.Length; i++)
+            if (stats.Weapons[i] == 0 || !stats.EvolvedWeapons[i]) return false;
+        return true;
+    }
+
     public static List<UpgradeOption> Choices(RunStats stats, ICollection<int> avoid = null, int playerLevel = 99)
     {
         var result = new List<UpgradeOption>();
         var pool = new List<int>();
-        for (int i = 0; i < 5; i++) if (stats.Weapons[i] > 0 && stats.Weapons[i] < MaxWeaponRank) pool.Add(i);
+        if (!AllWeaponsEvolved(stats))
+        {
+            for (int i = 0; i < stats.Weapons.Length; i++)
+                if (stats.Weapons[i] > 0 && stats.Weapons[i] < MaxWeaponRank) pool.Add(i);
+        }
         for (int i = 5; i < 15; i++) if (stats.Ranks[i] < MaxRank(i)) pool.Add(i);
         if (avoid != null && avoid.Count > 0)
         {
@@ -351,13 +375,7 @@ public static class GameRules
             var available = new List<int>();
             foreach (int id in pool) if (!usedCategories.Contains(categoryOf(id))) available.Add(id);
             if (available.Count == 0) available.AddRange(pool);
-            if (available.Count == 0)
-            {
-                string[] recoveryNames = { "纳米修复", "现场医疗", "急救协议" };
-                int recovery = slot % recoveryNames.Length;
-                result.Add(new UpgradeOption(15 + recovery, recoveryNames[recovery], "恢复 " + EmergencyHeal + " 点生命。", "+", Cyan));
-                continue;
-            }
+            if (available.Count == 0) break;
             var weighted = new List<int>(available);
             if (playerLevel < 10)
             {
@@ -418,9 +436,6 @@ public static class GameRules
             int index = UnityEngine.Random.Range(0, newWeapons.Count);
             result.Add(newWeapons[index]); newWeapons.RemoveAt(index);
         }
-        if (result.Count == 0)
-            for (int i = 0; i < 3; i++)
-                result.Add(new UpgradeOption(-1 - i, new[] { "武装超载", "急速装填", "超频瞄准" }[i], new[] { "全部武器伤害 +10%。", "攻击速度 +8%。", "暴击率 +6%。" }[i], "✦", Gold, false, -1, UpgradeFlow.Weapon));
         return result;
     }
 
@@ -457,7 +472,7 @@ public static class GameRules
             case 0: return "自动锁定最近目标，发射星弧脉冲。\n伤害 " + PulseDamage(1) + " · 间隔 " + PulseInterval(1, 1f).ToString("0.00") + " 秒 · 穿透 " + PulsePierce;
             case 1: return "扇形投射 " + ScatterPellets(1) + " 枚弹体，适合清理近身敌潮。\n每发伤害 " + ScatterDamage(1) + " · 间隔 " + ScatterInterval(1, 1f).ToString("0.00") + " 秒";
             case 2: return OrbitBlades(1) + "枚光刃环绕身体旋转，命中造成伤害并消除弹幕。\n单次命中 " + OrbitDamage(1) + " · 命中间隔 " + OrbitHitInterval.ToString("0.00") + " 秒";
-            case 3: return "电弧在敌群间跳跃，首个目标额外承受 30% 伤害。\n伤害 " + ArcDamage(1) + " · 连锁 " + ArcTargets(1) + " 个 · 间隔 " + ArcInterval(1, 1f).ToString("0.00") + " 秒";
+            case 3: return "电弧在敌群间跳跃，首个目标额外承受 50% 伤害。\n伤害 " + ArcDamage(1) + " · 连锁 " + ArcTargets(1) + " 个 · 间隔 " + ArcInterval(1, 1f).ToString("0.00") + " 秒";
             default: return "狙击式冰晶长枪，贯穿并施加霜缓。\n伤害 " + CryoDamage(1) + " · 穿透 " + CryoPierce + " · 霜缓 " + CryoSlowDuration(1, 1.1f).ToString("0.0") + " 秒";
         }
     }

@@ -59,7 +59,7 @@ public partial class GameBootstrap
 
     private void BuildBossWarning()
     {
-        var panel = Node(hudRoot.transform, "Boss warning", AnchorCC, new Vector2(0, -32), new Vector2(680, 160));
+        var panel = Node(hudRoot.transform, "Boss warning", AnchorCC, new Vector2(0, 16), new Vector2(680, 160));
         bossWarningPanel = panel.gameObject;
         bossWarningGroup = panel.gameObject.AddComponent<CanvasGroup>();
         Art(panel, "Backing", UiKit.Soft, new Color(.055f, .012f, .028f, .8f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);

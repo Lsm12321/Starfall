@@ -96,14 +96,18 @@ public partial class GameBootstrap
 
     private void SetUpgradeChoices(bool chest) => SetUpgradeChoices(UpgradeFlow.Normal, chest);
 
-    private void SetUpgradeChoices(UpgradeFlow flow, bool chest = false, int bossStage = 0, List<int> avoid = null)
+    private bool SetUpgradeChoices(UpgradeFlow flow, bool chest = false, int bossStage = 0, List<int> avoid = null)
     {
+        if (flow == UpgradeFlow.Weapon && GameRules.AllWeaponsEvolved(Stats)) flow = UpgradeFlow.Normal;
+        var offered = flow == UpgradeFlow.Weapon ? GameRules.WeaponChoices(Stats, avoid)
+            : flow == UpgradeFlow.Boss ? GameRules.BossChoices(bossStage, bossRewardsClaimed)
+            : GameRules.Choices(Stats, avoid, Level);
+        if (offered.Count == 0) return false;
+
         if (upgradePanel == null) BuildUpgradeScreen();
         currentUpgradeFlow = flow; chestReward = chest; rewardBossStage = bossStage;
         choices.Clear();
-        if (flow == UpgradeFlow.Weapon) choices.AddRange(GameRules.WeaponChoices(Stats, avoid));
-        else if (flow == UpgradeFlow.Boss) choices.AddRange(GameRules.BossChoices(bossStage, bossRewardsClaimed));
-        else choices.AddRange(GameRules.Choices(Stats, avoid, Level));
+        choices.AddRange(offered);
         bool bossReward = flow == UpgradeFlow.Boss;
         bool weaponFlow = flow == UpgradeFlow.Weapon;
         // Keep the weapon draft header in the cold terminal palette. Each card
@@ -117,7 +121,8 @@ public partial class GameBootstrap
         upgradeSubtitle.color = bossReward ? UiKit.Light(pageAccent, .62f) : UiKit.TextMain;
         upgradeSummary.gameObject.SetActive(!bossReward);
         if (!bossReward)
-            upgradeSummary.text = weaponFlow ? (choices.Count > 0 && choices[0].Id < 0 ? "武装补强" : "新武器 · 武器进化") : chest ? "战地补给" : "属性模块与武器技能";
+            upgradeSummary.text = weaponFlow ? "新武器 · 武器进化" : chest ? "战地补给"
+                : GameRules.AllWeaponsEvolved(Stats) ? "属性模块" : "属性模块与武器技能";
         upgradePanel.GetComponent<Image>().color = bossReward ? new Color(.033f, .015f, .03f, .97f) : weaponFlow ? new Color(.022f, .026f, .038f, .96f) : new Color(.012f, .022f, .036f, .93f);
         upgradeHalo.color = UiKit.Alpha(pageAccent, bossReward ? .24f : weaponFlow ? .16f : .1f);
         upgradeHalo.rectTransform.sizeDelta = bossReward ? new Vector2(1340, 720) : new Vector2(1160, 540);
@@ -208,5 +213,6 @@ public partial class GameBootstrap
         rerollButton.gameObject.SetActive(flow != UpgradeFlow.Boss);
         rerollLabel.text = (touchControls ? "" : "R  /  ") + "刷新选项  ·  剩余 " + remainingRerolls;
         State = RunState.Upgrade; upgradePanel.SetActive(true); upgradePanel.transform.SetAsLastSibling(); Time.timeScale = 0;
+        return true;
     }
 }

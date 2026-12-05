@@ -126,7 +126,6 @@ public partial class GameBootstrap
                 SetText(bossText, "PHASE " + Boss.BossStage.ToString("00") + "  /  " + (Boss.PhaseTwo ? "PHASE II" : "PHASE I"));
                 bossText.color = Boss.PhaseTwo ? GameRules.Pink : UiKit.TextDim;
             }
-            else if (victoryPending) { SetText(bossText, "ALL THREE BOSSES DOWN  /  GATE SECURED"); }
             else if (bossTransitionTimer > 0) { SetText(bossText, "STAGE " + (BossesDefeated + 1).ToString("00") + "  /  BOSS IN " + GameRules.TimeLabel(bossTransitionTimer)); }
             else if (State == RunState.Upgrade && currentUpgradeFlow == UpgradeFlow.Boss) { SetText(bossText, "CORE EXPOSED  /  SELECT RESONANCE"); }
         }
