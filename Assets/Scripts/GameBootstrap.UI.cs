@@ -47,9 +47,11 @@ public partial class GameBootstrap
     private void BuildHud()
     {
         Art(hudRoot.transform, "Screen vignette", UiKit.Vignette, new Color(0, 0, 0, .36f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
+        CombatNumberLayer = Node(hudRoot.transform, "Combat damage number layer", Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
         BuildTelemetry();
-        BuildVitals();
+        var vitals = BuildVitals();
         BuildExperience();
+        BuildSignatureHud(vitals);
         BuildBossPanel();
         BuildBossWarning();
         BuildBanner();
@@ -105,7 +107,7 @@ public partial class GameBootstrap
         waveGlow.color = UiKit.Alpha(GameRules.Cyan, .08f);
     }
 
-    private void BuildVitals()
+    private RectTransform BuildVitals()
     {
         var panel = Frame(hudRoot.transform, "Vitals", AnchorTL, new Vector2(22, -20), new Vector2(260, 84), GameRules.Pink, .88f, false);
         healthEdge = panel.Find("Edge").GetComponent<Image>();
@@ -119,6 +121,7 @@ public partial class GameBootstrap
         dashText = Rt(panel, "就绪", 13, new Vector2(-12, -45), new Vector2(140, 16), GameRules.Cyan, FontStyle.Bold);
         Image dashGlow;
         dashFill = Bar(panel, "Dash cooldown", 14f, 14f, -67f, 5f, new Color(.08f, .13f, .16f, .9f), GameRules.Cyan, new Color(1, 1, 1, .12f), out dashGlow, out _, 0);
+        return panel;
     }
 
     private void BuildExperience()
@@ -139,39 +142,6 @@ public partial class GameBootstrap
         int x = (texture.width - size) / 2;
         int y = Mathf.RoundToInt(texture.height * .38f);
         return Sprite.Create(texture, new Rect(x, y, size, size), new Vector2(.5f, .5f), 128);
-    }
-
-    private void BuildArmory()
-    {
-        var panel = Frame(hudRoot.transform, "Armory telemetry", AnchorTR, new Vector2(-22, -20), new Vector2(220, 256), GameRules.Cyan, .9f);
-        var portraitFrame = Node(panel, "Portrait frame", AnchorTL, new Vector2(12, -10), new Vector2(32, 32));
-        Art(portraitFrame, "Fill", UiKit.SoftSmall, new Color(1, 1, 1, .05f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-        Fill(portraitFrame, "Edge", UiKit.SoftSmallEdge, UiKit.Alpha(GameRules.Cyan, .55f));
-        pilotPortrait = Art(portraitFrame, "Pilot portrait", null, Color.white, new Vector2(0, 0), new Vector2(1, 1), AnchorCC, Vector2.zero, new Vector2(-6, -6));
-        pilotPortrait.preserveAspect = true;
-        pilotText = Lt(panel, "RIN", 11, new Vector2(52, -11), new Vector2(156, 14), GameRules.Cyan, FontStyle.Bold);
-        Lt(panel, UiKit.Track("ARMORY / LOADOUT"), 8, new Vector2(52, -25), new Vector2(160, 12), UiKit.TextMute, FontStyle.Bold);
-        HLine(panel, "Divider", 12f, -48f, 1f, new Color(1, 1, 1, .08f));
-        for (int i = 0; i < 5; i++)
-        {
-            float y = -56f - i * 39f;
-            var row = Node(panel, "Weapon row", new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, y), new Vector2(-16f, 36f));
-            Art(row, "Row fill", UiKit.Soft, new Color(1, 1, 1, .025f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-            var iconFrame = Node(row, "Icon frame", AnchorTL, new Vector2(7, -5), new Vector2(26, 26));
-            Art(iconFrame, "Fill", UiKit.SoftSmall, new Color(.03f, .07f, .1f, .95f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-            Fill(iconFrame, "Edge", UiKit.SoftSmallEdge, new Color(1, 1, 1, .1f));
-            weaponIcons[i] = Art(iconFrame, "Weapon glyph", null, Color.white, new Vector2(0, 0), new Vector2(1, 1), AnchorCC, Vector2.zero, new Vector2(-7, -7));
-            weaponIcons[i].preserveAspect = true;
-            weaponLabels[i] = Lm(row, "—", touchControls ? 12 : 10, new Vector2(39, 0), new Vector2(52, 18), UiKit.TextMute, FontStyle.Bold);
-            weaponRanks[i] = Rm(row, string.Empty, touchControls ? 10 : 8, new Vector2(-8, 0), new Vector2(46, 18), UiKit.TextMute, FontStyle.Bold);
-            for (int p = 0; p < 5; p++)
-                weaponPips[i, p] = Art(row, "Rank pip", UiKit.Solid, new Color(1, 1, 1, .07f), AnchorTL, new Vector2(39 + p * 6f, -23f), new Vector2(4, 3));
-            var evoChip = Node(row, "Evo chip", AnchorTL, new Vector2(94, -9), new Vector2(26, 18));
-            weaponEvoChips[i] = Art(evoChip, "Fill", UiKit.SoftSmall, new Color(1, 1, 1, .05f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-            Fill(evoChip, "Edge", UiKit.SoftSmallEdge, UiKit.Alpha(GameRules.Gold, .45f));
-            weaponEvoLabels[i] = Mc(evoChip, "EVO", 6, GameRules.Gold, FontStyle.Bold);
-            evoChip.gameObject.SetActive(false);
-        }
     }
 
     private void BuildBossPanel()
@@ -202,11 +172,11 @@ public partial class GameBootstrap
 
     private void BuildHint()
     {
-        hintText = Mc(hudRoot.transform, "WASD / 方向键  移动     空格  冲刺     自动攻击     C  角色     ESC  暂停", 10, UiKit.TextMute, FontStyle.Bold);
+        hintText = Mc(hudRoot.transform, "WASD / 方向键  移动     空格  冲刺     E  技能     C  角色     ESC  暂停", 10, UiKit.TextMute, FontStyle.Bold);
         hintText.rectTransform.anchorMin = new Vector2(.5f, 0); hintText.rectTransform.anchorMax = new Vector2(.5f, 0);
         if (touchControls)
         {
-            hintText.text = "左侧任意位置拖动移动     右下按钮冲刺     武器自动攻击";
+            hintText.text = Bilingual("左侧任意位置拖动移动     右侧按钮释放技能与冲刺", "Drag on the left to move · Skill and dash on the right");
             hintText.fontSize = MobileTextSize(14);
             DropShadow(hintText, -1.5f);
         }

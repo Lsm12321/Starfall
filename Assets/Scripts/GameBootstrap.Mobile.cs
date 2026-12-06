@@ -271,6 +271,7 @@ public partial class GameBootstrap
             new Vector2(0f, -24f), new Vector2(132f, 22f), GameRules.Cyan, FontStyle.Bold, uiFont);
         dashTouchButton = dashHitZone.gameObject.AddComponent<MobileActionButton>();
         dashTouchButton.Init(this, false);
+        BuildSkillTouchControl(touchRoot.transform);
 
         // Character sheet shortcut, directly under the top-left vitals; sized as a comfortable thumb target.
         var sheet = Node(touchRoot.transform, "Open pilot sheet", AnchorTL, new Vector2(22f, -114f), new Vector2(116f, 58f));
@@ -473,20 +474,22 @@ public sealed class VirtualJoystick : MonoBehaviour, IPointerDownHandler, IDragH
 public sealed class MobileActionButton : MonoBehaviour, IPointerDownHandler, IPointerUpHandler, IPointerExitHandler
 {
     private GameBootstrap game;
-    private bool pauseAction;
+    private bool pauseAction, skillAction;
     private bool pressed;
     private Vector3 baseScale;
 
-    public void Init(GameBootstrap owner, bool isPause)
+    public void Init(GameBootstrap owner, bool isPause, bool isSkill = false)
     {
-        game = owner; pauseAction = isPause; baseScale = transform.localScale;
+        game = owner; pauseAction = isPause; skillAction = isSkill; baseScale = transform.localScale;
     }
 
     public void OnPointerDown(PointerEventData eventData)
     {
         if (game == null) return;
         pressed = true;
-        if (pauseAction) game.RequestPause(); else game.RequestDash();
+        if (pauseAction) game.RequestPause();
+        else if (skillAction) game.RequestSkill();
+        else game.RequestDash();
     }
 
     public void OnPointerUp(PointerEventData eventData) { pressed = false; }

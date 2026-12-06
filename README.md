@@ -5,7 +5,7 @@ Unity 6 制作的二次元科幻风 2D 俯视角生存肉鸽。移动躲避逐�
 ## 下载游玩
 
 前往 [Releases](https://github.com/Lsm12321/Starfall/releases) 下载最新的版本。
-当前源码版本 **v1.3**（Android versionCode 22），支持 Windows 端和 Android 端。
+当前源码版本 **v2.0**（Android versionCode 23），支持 Windows 端和 Android 端。
 
 - 仓库只包含 Unity 工程源码，不含构建产物。需要从源码运行或自行打包，见下方「打开与构建工程」。
 

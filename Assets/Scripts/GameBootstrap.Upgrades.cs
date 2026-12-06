@@ -16,7 +16,7 @@ public partial class GameBootstrap
         upgradeKicker = Ct(panel, UiKit.Track("FIELD SIGNAL"), 10, new Vector2(0, -82), new Vector2(760, 16), GameRules.Cyan, FontStyle.Bold);
         upgradeTitle = upgradeKicker;
         upgradeKickerRect = upgradeKicker.rectTransform;
-        upgradeSubtitle = Ct(panel, "选择属性强化", 38, new Vector2(0, -98), new Vector2(940, 52), UiKit.TextMain, FontStyle.Bold);
+        upgradeSubtitle = Ct(panel, Bilingual("选择属性强化", "Choose a stat upgrade"), 38, new Vector2(0, -98), new Vector2(940, 52), UiKit.TextMain, FontStyle.Bold);
         upgradeTitleRect = upgradeSubtitle.rectTransform;
         DropShadow(upgradeSubtitle, -3f);
         upgradeSummary = Ct(panel, "LEVEL 01  /  FIELD MODIFICATION", 12, new Vector2(0, -152), new Vector2(900, 20), UiKit.TextDim);
@@ -98,10 +98,10 @@ public partial class GameBootstrap
 
     private bool SetUpgradeChoices(UpgradeFlow flow, bool chest = false, int bossStage = 0, List<int> avoid = null)
     {
-        if (flow == UpgradeFlow.Weapon && GameRules.AllWeaponsEvolved(Stats)) flow = UpgradeFlow.Normal;
-        var offered = flow == UpgradeFlow.Weapon ? GameRules.WeaponChoices(Stats, avoid)
+        var offered = flow == UpgradeFlow.Weapon ? SignatureRules.Draft(Stats, Level, avoid)
+            : flow == UpgradeFlow.Branch ? SignatureRules.BranchOptions(Stats)
             : flow == UpgradeFlow.Boss ? GameRules.BossChoices(bossStage, bossRewardsClaimed)
-            : GameRules.Choices(Stats, avoid, Level);
+            : GameRules.Choices(Stats, avoid, Level, fieldPlanFirstPickId);
         if (offered.Count == 0) return false;
 
         if (upgradePanel == null) BuildUpgradeScreen();
@@ -109,21 +109,24 @@ public partial class GameBootstrap
         choices.Clear();
         choices.AddRange(offered);
         bool bossReward = flow == UpgradeFlow.Boss;
-        bool weaponFlow = flow == UpgradeFlow.Weapon;
+        bool branch = flow == UpgradeFlow.Branch;
+        bool weaponFlow = flow == UpgradeFlow.Weapon || branch;
         // Keep the weapon draft header in the cold terminal palette. Each card
         // carries its own option colour below.
-        Color pageAccent = bossReward ? GameRules.BossColor(bossStage) : GameRules.Cyan;
+        Color pageAccent = bossReward ? GameRules.BossColor(bossStage) : weaponFlow ? CurrentCharacter.Accent : GameRules.Cyan;
 
-        upgradeTitle.text = bossReward ? "BOSS CORE EXTRACTED  /  STAGE " + bossStage.ToString("00") : weaponFlow ? "ARMORY UPLINK  /  WEAPON GROWTH" : chest ? "SUPPLY CACHE RECOVERED" : $"FIELD SIGNAL  /  LEVEL {Level:00}";
+        upgradeTitle.text = bossReward ? "CORE RESONANCE" : branch ? "SIGNATURE WEAPON  /  BRANCH" : weaponFlow ? $"SIGNATURE WEAPON  /  RANK {Stats.SignatureRank:00}" : $"FIELD SIGNAL  /  LEVEL {Level:00}";
         upgradeTitle.color = pageAccent;
-        upgradeSubtitle.text = bossReward ? "选择核心共鸣" : weaponFlow ? "选择新武器或进化武器" : chest ? "选择战地补给" : "选择属性强化";
+        upgradeSubtitle.text = bossReward ? Bilingual("选择核心共鸣", "Choose a core") : branch ? Bilingual("选择武器进阶路线", "Choose a branch") : weaponFlow ? Bilingual("选择特殊强化", "Choose a special upgrade") : chest ? Bilingual("选择战地补给", "Choose supplies") : Bilingual("选择属性强化", "Choose a stat upgrade");
         upgradeSubtitle.fontSize = MobileTextSize(bossReward ? 42 : weaponFlow ? 40 : 36);
-        upgradeSubtitle.color = bossReward ? UiKit.Light(pageAccent, .62f) : UiKit.TextMain;
+        upgradeSubtitle.color = UiKit.Light(pageAccent, .62f);
         upgradeSummary.gameObject.SetActive(!bossReward);
-        if (!bossReward)
-            upgradeSummary.text = weaponFlow ? "新武器 · 武器进化" : chest ? "战地补给"
-                : GameRules.AllWeaponsEvolved(Stats) ? "属性模块" : "属性模块与武器技能";
-        upgradePanel.GetComponent<Image>().color = bossReward ? new Color(.033f, .015f, .03f, .97f) : weaponFlow ? new Color(.022f, .026f, .038f, .96f) : new Color(.012f, .022f, .036f, .93f);
+        upgradeSummary.text = branch ? Bilingual("立即获得进阶效果，击败 Boss 2 后获得终阶效果", "Gain the branch effect now. Defeat Boss 2 to unlock the final effect.") : weaponFlow ? WeaponName(Stats.SignatureWeapon) + Bilingual($"  ·  已升至 {Stats.SignatureRank:00} 阶", $"  ·  Rank {Stats.SignatureRank:00}") : "";
+        if (flow == UpgradeFlow.Normal && !firstStatChoiceTaken && Stats.FieldPlan)
+            upgradeSummary.text = Bilingual("战地预案 · 选择第一张后免费刷新", "Field Plan · Free redraw after your first pick");
+        if (flow == UpgradeFlow.Normal && fieldPlanFirstPickId >= 0)
+            upgradeSummary.text = Bilingual("战地预案 · 已刷新，请选择第二张", "Field Plan · Choose a second card from the new draw");
+        upgradePanel.GetComponent<Image>().color = bossReward ? new Color(.033f, .015f, .03f, .98f) : weaponFlow ? new Color(.022f, .026f, .038f, .985f) : new Color(.012f, .022f, .036f, .95f);
         upgradeHalo.color = UiKit.Alpha(pageAccent, bossReward ? .24f : weaponFlow ? .16f : .1f);
         upgradeHalo.rectTransform.sizeDelta = bossReward ? new Vector2(1340, 720) : new Vector2(1160, 540);
         upgradeHalo.rectTransform.anchoredPosition = new Vector2(0, bossReward ? -60f : -90f);
@@ -151,17 +154,22 @@ public partial class GameBootstrap
             choiceButtons[i].gameObject.SetActive(i < choices.Count);
             if (i >= choices.Count) continue;
             var option = choices[i];
-            bool evolution = weaponFlow && option.IsEvolution;
+            bool special = flow == UpgradeFlow.Weapon;
+            bool evolution = special && option.Id >= 116;
             bool twoLineWeapon = weaponFlow && option.Id >= 0;
-            choiceTitles[i].text = evolution ? "武器进阶\n" + option.Title : option.Title;
+            choiceTitles[i].text = option.Title;
             choiceDetails[i].text = option.Description; choiceGlyphs[i].text = option.Icon; choiceGlyphs[i].color = option.Color;
             Color frameAccent = bossReward || weaponFlow ? option.Color : pageAccent;
-            choiceBadges[i].text = bossReward ? "唯一核心  ·  每种限选一次" : weaponFlow ? (option.Id < 0 ? "ARSENAL BOOST" : evolution ? "✦  WEAPON EVOLUTION" : "NEW WEAPON") : option.IsWeapon ? "WEAPON SKILL" : chest ? "FIELD SUPPLY" : "STAT MODULE";
+            choiceBadges[i].text = bossReward ? Bilingual("核心共鸣  ·  路线终阶化", "Unlocks final form") : branch ? Bilingual("本局路线", "Locked branch") : evolution ? Bilingual("角色专属", "Pilot exclusive") : weaponFlow ? Bilingual("本局限选一次", "Once per run") : chest ? Bilingual("战地补给", "Field supply") : Bilingual("属性模块", "Stat module");
             choiceBadges[i].color = bossReward ? UiKit.Light(option.Color, .18f) : evolution ? UiKit.Light(option.Color, .3f) : option.Color;
-            choiceIcons[i].sprite = GetSprite("Icons/" + GameRules.IconAsset(option.Id)); choiceIcons[i].color = Color.white;
+            choiceIcons[i].sprite = branch ? GetSprite("Icons/" + GameRules.IconAsset(Stats.SignatureWeapon))
+                : weaponFlow ? SignatureInsignia(option.Id - 100) : GetSprite("Icons/" + GameRules.IconAsset(option.Id));
+            choiceIcons[i].color = weaponFlow && !branch ? UiKit.Light(option.Color, .26f) : Color.white;
             choiceIcons[i].gameObject.SetActive(choiceIcons[i].sprite != null);
-            choiceBodies[i].color = UiKit.Mix(new Color(.03f, .052f, .075f), frameAccent, evolution ? .08f : bodyMix * .55f);
-            choiceEdges[i].color = UiKit.Alpha(frameAccent, evolution ? .7f : edgeAlpha * .7f);
+            float cardTint = evolution ? .17f : special ? .14f : bodyMix * .55f;
+            choiceBodies[i].color = UiKit.Mix(new Color(.03f, .052f, .075f), frameAccent, cardTint);
+            float cardEdgeAlpha = evolution ? .75f : special ? .62f : edgeAlpha * .7f;
+            choiceEdges[i].color = UiKit.Alpha(frameAccent, cardEdgeAlpha);
             choiceGlows[i].color = UiKit.Alpha(frameAccent, evolution ? .12f : glowAlpha * .55f);
             choiceTopBars[i].color = UiKit.Alpha(frameAccent, evolution ? .9f : barAlpha * .7f);
             choiceBadgeBgs[i].color = UiKit.Alpha(frameAccent, bossReward ? .2f : evolution ? .14f : weaponFlow ? .10f : .05f);
@@ -182,7 +190,7 @@ public partial class GameBootstrap
             choiceIconFrames[i].gameObject.SetActive(!bossReward);
             choiceChipEdges[i].gameObject.SetActive(!bossReward);
             var hover = choiceButtons[i].GetComponent<UiHover>();
-            if (hover != null) { hover.edgeIdle = UiKit.Alpha(option.Color, edgeAlpha); hover.edgeHot = UiKit.Alpha(option.Color, .98f); }
+            if (hover != null) { hover.edgeIdle = UiKit.Alpha(option.Color, special ? cardEdgeAlpha : edgeAlpha); hover.edgeHot = UiKit.Alpha(option.Color, .98f); }
 
             var root = choiceRoots[i]; root.sizeDelta = cardSize; root.anchoredPosition = new Vector2((i - (choices.Count - 1) * .5f) * spacing, centerY);
             choiceChips[i].sizeDelta = bossReward ? new Vector2(104, 104) : weaponFlow ? new Vector2(86, 86) : new Vector2(78, 78);
@@ -192,11 +200,17 @@ public partial class GameBootstrap
             choiceTitles[i].rectTransform.anchoredPosition = new Vector2(0, twoLineWeapon ? -120f : titleY);
             choiceTitles[i].rectTransform.sizeDelta = new Vector2(bossReward ? 300 : weaponFlow ? 272 : touchControls ? 268 : 228, twoLineWeapon ? 58 : 46);
             choiceTitles[i].fontSize = MobileTextSize(twoLineWeapon ? (touchControls ? 20 : 17) : bossReward ? 23 : weaponFlow ? 21 : touchControls ? 21 : 18);
-            choiceDetails[i].rectTransform.anchoredPosition = new Vector2(0, twoLineWeapon ? -188f : detailsY);
-            choiceDetails[i].alignment = twoLineWeapon ? TextAnchor.MiddleCenter : TextAnchor.UpperCenter;
-            choiceDetails[i].fontSize = MobileTextSize(touchControls ? 15 : bossReward ? 13 : 12);
-            choiceDetails[i].lineSpacing = touchControls ? 1.04f : 1.14f;
-            choiceDetails[i].rectTransform.sizeDelta = new Vector2(bossReward ? 300 : weaponFlow ? 272 : touchControls ? 264 : 224, twoLineWeapon ? 116 : bossReward ? 70 : 60);
+            choiceDetails[i].rectTransform.anchoredPosition = new Vector2(0, twoLineWeapon ? -166f : detailsY);
+            var details = choiceDetails[i];
+            int detailSize = MobileTextSize(weaponFlow ? (touchControls ? 16 : 15) : touchControls ? 15 : bossReward ? 13 : 12);
+            details.fontSize = detailSize;
+            details.lineSpacing = touchControls ? 1.04f : 1.14f;
+            details.rectTransform.sizeDelta = branch ? new Vector2(280, 138)
+                : new Vector2(bossReward ? 300 : weaponFlow ? 272 : touchControls ? 264 : 224, twoLineWeapon ? 116 : bossReward ? 70 : 60);
+            details.resizeTextForBestFit = branch || touchControls;
+            details.resizeTextMinSize = branch && touchControls ? 15 : 12;
+            details.resizeTextMaxSize = branch ? detailSize : MobileTextSize(12);
+            details.verticalOverflow = branch ? VerticalWrapMode.Truncate : VerticalWrapMode.Overflow;
             var badgeRect = (RectTransform)choiceBadges[i].transform.parent;
             badgeRect.sizeDelta = new Vector2(bossReward ? 224 : weaponFlow ? 192 : 160, bossReward ? 22 : 20);
             choiceBadges[i].fontSize = MobileTextSize(bossReward ? 9 : 8);
@@ -209,9 +223,9 @@ public partial class GameBootstrap
         var rerollHover = rerollButton.GetComponent<UiHover>();
         if (rerollHover != null) { rerollHover.fillIdle = rerollBody != null ? rerollBody.color : rerollHover.fillIdle; rerollHover.edgeIdle = UiKit.Alpha(pageAccent, .52f); rerollHover.edgeHot = UiKit.Alpha(pageAccent, 1f); }
         int remainingRerolls = weaponFlow ? weaponRerolls : normalRerolls;
-        rerollButton.interactable = flow != UpgradeFlow.Boss && remainingRerolls > 0;
-        rerollButton.gameObject.SetActive(flow != UpgradeFlow.Boss);
-        rerollLabel.text = (touchControls ? "" : "R  /  ") + "刷新选项  ·  剩余 " + remainingRerolls;
+        rerollButton.interactable = !bossReward && !branch && remainingRerolls > 0;
+        rerollButton.gameObject.SetActive(!bossReward && !branch && fieldPlanFirstPickId < 0);
+        rerollLabel.text = (touchControls ? "" : "R  /  ") + Bilingual("刷新选项  ·  剩余 ", "Reroll  ·  Left ") + remainingRerolls;
         State = RunState.Upgrade; upgradePanel.SetActive(true); upgradePanel.transform.SetAsLastSibling(); Time.timeScale = 0;
         return true;
     }

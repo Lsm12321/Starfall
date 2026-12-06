@@ -79,23 +79,7 @@ public partial class GameBootstrap
         xpDisplay = Mathf.Lerp(xpDisplay, Xp / (float)XpNeeded, 1f - Mathf.Exp(-dt * 12f));
         xpFill.fillAmount = xpDisplay;
 
-        if (labels)
-        {
-            for (int i = 0; i < 5; i++)
-            {
-                if (weaponLabels[i] == null) continue;
-                bool unlocked = Stats.Weapons[i] > 0; int rank = Stats.Weapons[i]; bool evolved = Stats.EvolvedWeapons[i];
-                SetText(weaponLabels[i], unlocked ? WeaponShort(i) : "—  LOCKED");
-                SetText(weaponRanks[i], unlocked ? "Lv " + rank + "/" + GameRules.MaxWeaponRank : string.Empty);
-                weaponLabels[i].color = unlocked ? (evolved ? GameRules.Gold : UiKit.TextMain) : UiKit.TextMute;
-                weaponRanks[i].color = unlocked ? (evolved ? GameRules.Gold : UiKit.TextMain) : UiKit.TextMute;
-                weaponEvoChips[i].transform.parent.gameObject.SetActive(unlocked && evolved);
-                weaponIcons[i].sprite = GetSprite("Icons/" + GameRules.IconAsset(i));
-                weaponIcons[i].color = unlocked ? (evolved ? Color.Lerp(Color.white, GameRules.Gold, .25f) : Color.white) : new Color(1, 1, 1, .2f);
-                for (int p = 0; p < 5; p++)
-                    weaponPips[i, p].color = unlocked && p < rank ? UiKit.Alpha(WeaponTint(i), .95f) : new Color(1, 1, 1, .07f);
-            }
-        }
+        RefreshSignatureHud(labels, dt);
 
         // The boss bar is only visible while a boss is alive; after a kill it disappears until the next boss spawns.
         bool bossEncounterActive = Boss != null;
@@ -160,9 +144,7 @@ public partial class GameBootstrap
         RefreshTouchHud();
     }
 
-    private string WeaponShort(int id) => new[] { "PULSE", "SCATTER", "ORBITAL", "ARC", "CRYO" }[id];
     // Chinese-first names for result and status tables; English stays only as small kicker labels elsewhere.
     private string WeaponName(int id) => new[] { "星芒脉冲", "余烬散射", "环轨光刃", "连锁电弧", "冰晶长枪" }[id];
-    private string WeaponGlyph(int id) => new[] { "P", "S", "O", "Z", "❄" }[id];
     private Color WeaponTint(int id) => GameRules.WeaponColor(id);
 }

@@ -5,6 +5,9 @@ using UnityEngine.UI;
 public partial class GameBootstrap
 {
     private const float MobilePageScale = 1.06f;
+    private RectTransform menuForeground;
+    private GameObject exitRunDialog;
+    private CanvasGroup pauseModalInput;
 
     private void ShowStatePanel(RunState state)
     {
@@ -24,23 +27,12 @@ public partial class GameBootstrap
     {
         lastWave = 1;
         var panel = (RectTransform)statePanel.transform;
-        Sprite illustration = SpriteResource("arena");
-        if (illustration != null)
-        {
-            var art = Art(panel, "Title illustration", illustration, new Color(.62f, .78f, .88f, .95f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-            var fitter = art.gameObject.AddComponent<AspectRatioFitter>();
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
-            fitter.aspectRatio = illustration.rect.width / illustration.rect.height;
-            if (touchControls) art.rectTransform.localScale = Vector3.one * 1.08f;
-        }
-        Art(panel, "Scrim base", UiKit.Solid, new Color(.012f, .02f, .032f, .96f), new Vector2(0, 0), new Vector2(.3f, 1), AnchorCL, Vector2.zero, Vector2.zero);
-        Art(panel, "Scrim fade", UiKit.GradientLeft, new Color(.012f, .02f, .032f, .96f), new Vector2(.3f, 0), new Vector2(.82f, 1), AnchorCL, Vector2.zero, Vector2.zero);
-        Art(panel, "Scrim top", UiKit.GradientUp, new Color(.012f, .02f, .032f, .82f), new Vector2(0, .74f), new Vector2(1, 1), AnchorCC, Vector2.zero, Vector2.zero);
-        Art(panel, "Scrim bottom", UiKit.GradientDown, new Color(.006f, .012f, .02f, .96f), new Vector2(0, 0), new Vector2(1, .44f), AnchorCC, Vector2.zero, Vector2.zero);
-        Art(panel, "Vignette", UiKit.Vignette, new Color(0, 0, 0, .52f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-        Art(panel, "Scanlines", UiKit.Scanlines, new Color(0, 0, 0, .14f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-        var grid = Art(panel, "Archive grid", UiKit.Grid, UiKit.Alpha(GameRules.Cyan, .018f), new Vector2(0, 0), new Vector2(.62f, 1), AnchorCC, Vector2.zero, Vector2.zero);
-        grid.type = Image.Type.Tiled;
+        AddIllustratedBackdrop(panel, "title-crystal-sanctum");
+        Art(panel, "Title readability", UiKit.GradientLeft, new Color(.018f, .035f, .052f, .58f), Vector2.zero, new Vector2(.68f, 1f), AnchorCL, Vector2.zero, Vector2.zero);
+        Art(panel, "Title vignette", UiKit.Vignette, new Color(0, .01f, .02f, .30f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
+        menuForeground = NewUI<RectTransform>("Menu foreground", panel);
+        Stretch(menuForeground);
+        panel = menuForeground;
         BuildParticles(panel, 26);
 
         if (touchControls)
@@ -51,35 +43,39 @@ public partial class GameBootstrap
 
         var left = Node(panel, "Menu left", AnchorTL, Vector2.zero, new Vector2(1440, 810));
         left.localScale = Vector3.one * (touchControls ? 1.11f : 1.04f);
-        float menuShift = touchControls ? 44f : 0f;
+        float menuShift = touchControls ? 20f : 0f;
 
         Art(left, "Title glow", UiKit.Glow, UiKit.Alpha(GameRules.Cyan, .045f), AnchorTL, new Vector2(56, -96), new Vector2(720, 320));
-        Art(left, "Kicker mark", UiKit.Diamond, UiKit.Alpha(GameRules.Cyan, .95f), AnchorTL, new Vector2(97, -106), new Vector2(8, 8));
-        Lt(left, UiKit.Track("SURVIVOR FILE 001   ·   ASHEN GATE"), 10, new Vector2(114, -102), new Vector2(470, 16), UiKit.Alpha(GameRules.Cyan, .95f), FontStyle.Bold);
         var title = Lt(left, "STARFALL", 80, new Vector2(92, -128), new Vector2(640, 96), UiKit.TextMain, FontStyle.Bold, displayFont);
         GlowText(title, UiKit.Alpha(GameRules.Cyan, .18f), 1.5f);
         DropShadow(title, -4f);
         Lt(left, "星 陨 · 最 后 的 微 光", 23, new Vector2(96, -228 - menuShift), new Vector2(520, 34), GameRules.Gold, FontStyle.Bold);
-        var rule = Art(left, "Rule", UiKit.GradientRight, UiKit.Alpha(GameRules.Cyan, .8f), AnchorTL, new Vector2(96, -272 - menuShift), new Vector2(300, 2));
-        Art(left, "Rule dot", UiKit.Diamond, GameRules.Cyan, AnchorTL, new Vector2(88, -270 - menuShift), new Vector2(7, 7));
-        Lt(left, "收集星尘，组合武器，穿过不断增强的敌潮，击败苏醒的遗迹守望者。", 15, new Vector2(96, -298 - menuShift), new Vector2(492, 74), UiKit.TextDim, FontStyle.Normal);
-        var deploy = Cta(left, "Select pilot", "选择角色", AnchorTL, new Vector2(96, -392 - menuShift), new Vector2(344, 64), GameRules.Cyan, false, ShowCharacterSelect, 15);
-        var deployHover = deploy.GetComponent<UiHover>();
-        deployHover.fillHot = UiKit.Alpha(UiKit.Mix(UiKit.PanelSoft, GameRules.Cyan, .14f), .94f);
-        deployHover.edgeHot = UiKit.Alpha(GameRules.Cyan, .8f);
-        var engraving = Fill(deploy.transform, "Orbital engraving", UiKit.PilotButtonEngraving, UiKit.Rgb(0x76AEB9, .29f));
-        engraving.rectTransform.SetAsFirstSibling();
-        Art(deploy.transform, "Chevron", UiKit.Chevron, GameRules.Cyan, AnchorCR, new Vector2(-22, 0), new Vector2(10, 16));
-        Lt(left, touchControls ? "左侧拖动  移动     右下按钮  冲刺     武器自动攻击" : "WASD / 方向键  移动     空格  冲刺     武器自动攻击", 12, new Vector2(96, -480 - menuShift), new Vector2(520, 20), UiKit.TextMute, FontStyle.Bold);
+        Art(left, "Title rule", UiKit.Solid, UiKit.Alpha(GameRules.Cyan, .38f), AnchorTL, new Vector2(96, -286 - menuShift), new Vector2(480, 1));
+        Lt(left, "收集星尘，升阶专属武器，在三轮敌潮中击破遗迹守望者。", 16, new Vector2(96, -309 - menuShift), new Vector2(486, 55), UiKit.TextDim);
+        var deploy = Cta(left, "Select pilot", "选择角色", AnchorTL, new Vector2(96, -393 - menuShift), new Vector2(275, 64), GameRules.Cyan, true, ShowCharacterSelect, 19);
+        Art(deploy.transform, "Chevron", UiKit.Chevron, UiKit.Ink, AnchorCR, new Vector2(-20, 0), new Vector2(9, 15));
+        var talents = Cta(left, "Open talent tree", Bilingual("天赋树", "Talent Tree"), AnchorTL, new Vector2(387, -393 - menuShift), new Vector2(189, 64), GameRules.Gold, false, OpenTalentTree, 17);
+        Art(talents.transform, "Talent star", UiKit.Diamond, GameRules.Gold, AnchorCL, new Vector2(18, 0), new Vector2(18, 18));
+        Lt(left, touchControls ? "左侧拖动  移动     右侧按钮  技能与冲刺" : "WASD  移动     空格  冲刺     E  技能", 12, new Vector2(96, -480 - menuShift), new Vector2(520, 20), UiKit.TextMute, FontStyle.Bold);
         MenuStat(left, "BEST KILLS", PlayerPrefs.GetInt("Starfall.BestKills", 0).ToString("000"), new Vector2(96, -522 - menuShift), GameRules.Cyan);
-        MenuStat(left, "CLEARS", PlayerPrefs.GetInt("Starfall.Wins", 0).ToString("00"), new Vector2(286, -522 - menuShift), GameRules.Gold);
+        MenuStat(left, "CLEARS", PlayerPrefs.GetInt("Starfall.Wins", 0).ToString("00"), new Vector2(343, -522 - menuShift), GameRules.Gold);
         AddSettingsButton(panel);
+    }
+
+    private Image AddIllustratedBackdrop(RectTransform parent, string illustration)
+    {
+        var sprite = GetSprite("UI/Illustrations/" + illustration);
+        var image = Art(parent, "Illustrated backdrop", sprite, Color.white, Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
+        var fitter = image.gameObject.AddComponent<AspectRatioFitter>();
+        fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+        fitter.aspectRatio = sprite.rect.width / sprite.rect.height;
+        return image;
     }
 
     private void MenuStat(Transform parent, string label, string value, Vector2 pos, Color accent)
     {
-        var chip = Node(parent, "Menu stat", AnchorTL, pos, new Vector2(176, 58));
-        Art(chip, "Rule", UiKit.Solid, UiKit.Alpha(accent, .28f), AnchorTL, new Vector2(0, -4), new Vector2(176, 1));
+        var chip = Node(parent, "Menu stat", AnchorTL, pos, new Vector2(233, 58));
+        Art(chip, "Rule", UiKit.Solid, UiKit.Alpha(accent, .28f), AnchorTL, new Vector2(0, -4), new Vector2(233, 1));
         Art(chip, "Mark", UiKit.Diamond, UiKit.Alpha(accent, .9f), AnchorTL, new Vector2(12, -13), new Vector2(6, 6));
         Lt(chip, UiKit.Track(label), 9, new Vector2(26, -9), new Vector2(140, 14), UiKit.TextMute, FontStyle.Bold);
         Lt(chip, value, 22, new Vector2(12, -23), new Vector2(150, 30), UiKit.TextMain, FontStyle.Bold, displayFont);
@@ -172,44 +168,66 @@ public partial class GameBootstrap
             StatTile(stats, "Bosses", "首领", BossesDefeated + " / " + GameRules.BossCount, 270, accent, 170);
         }
 
-        float totalDamage = 0f, maxDamage = 0f;
-        for (int i = 0; i < 5; i++) { totalDamage += Stats.WeaponDamage[i]; maxDamage = Mathf.Max(maxDamage, Stats.WeaponDamage[i]); }
-        Lt(modal, UiKit.Track("本局武器伤害"), 10, new Vector2(330, touchControls ? -294 : -282), new Vector2(420, 18), UiKit.TextMute, FontStyle.Bold);
-        Rt(modal, "TOTAL  " + Mathf.RoundToInt(totalDamage).ToString("N0"), 10, new Vector2(-40, touchControls ? -295 : -283), new Vector2(300, 18), accent, FontStyle.Bold);
+        int weapon = Stats.SignatureWeapon;
+        float totalDamage = Stats.WeaponDamage[weapon];
+        var result = Frame(modal, "Signature record", AnchorTL, new Vector2(330, touchControls ? -301 : -289), new Vector2(740, 142), accent, .88f);
+        var icon = Art(result, "Signature icon", GetSprite("Icons/" + GameRules.IconAsset(weapon)), Color.white, AnchorTL, new Vector2(22, -32), new Vector2(62, 62));
+        icon.preserveAspect = true;
+        Lt(result, WeaponName(weapon), 24, new Vector2(104, -25), new Vector2(340, 42), UiKit.TextMain, FontStyle.Bold);
+        Lt(result, SignatureBranchLabel(), 14, new Vector2(105, -71), new Vector2(410, 26), accent, FontStyle.Bold);
+        Lt(result, $"{SignatureRules.Skills[weapon]}   /   {Stats.SignatureRank:00} / 10", 12, new Vector2(105, -102), new Vector2(390, 22), UiKit.TextDim);
+        Rt(result, "总伤害", 11, new Vector2(-26, -29), new Vector2(240, 20), UiKit.TextDim, FontStyle.Bold);
+        Rt(result, Mathf.RoundToInt(totalDamage).ToString("N0"), 34, new Vector2(-26, -53), new Vector2(224, 48), accent, FontStyle.Bold);
 
-        for (int i = 0; i < 5; i++)
+        float actionY = touchControls ? -522 : -510;
+        if (paused)
         {
-            bool unlocked = Stats.Weapons[i] > 0;
-            float damage = Stats.WeaponDamage[i];
-            float ratio = maxDamage > 0f ? Mathf.Clamp01(damage / maxDamage) : 0f;
-            float percent = totalDamage > 0f ? damage / totalDamage * 100f : 0f;
-            var row = Node(modal, "Result weapon", AnchorTL, new Vector2(330, (touchControls ? -314 : -302) - i * 34), new Vector2(740, 30));
-            if (!paused)
-                Art(row, "Row", UiKit.SoftSmall, new Color(1, 1, 1, .025f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-            var icon = Art(row, "Icon", GetSprite("Icons/" + GameRules.IconAsset(i)), unlocked ? Color.white : new Color(1, 1, 1, .15f), AnchorTL, new Vector2(6, -4), new Vector2(22, 22));
-            icon.preserveAspect = true;
-            Lm(row, WeaponName(i), 14, new Vector2(34, 0), new Vector2(96, 28), unlocked ? UiKit.TextMain : UiKit.TextMute, FontStyle.Bold);
-            Art(row, "Track", UiKit.Solid, new Color(1, 1, 1, .06f), AnchorTL, new Vector2(130, -13), new Vector2(370, 6));
-            if (ratio > 0f)
-                Art(row, "Fill", UiKit.Solid, UiKit.Alpha(WeaponTint(i), .9f), AnchorTL, new Vector2(130, -13), new Vector2(370f * ratio, 6));
-            Rm(row, damage > 0f ? Mathf.RoundToInt(damage).ToString("N0") : "—", 12, new Vector2(-100, 0), new Vector2(110, 28), damage > 0f ? UiKit.TextMain : UiKit.TextMute, FontStyle.Bold);
-            Rm(row, totalDamage > 0f ? percent.ToString("0.0") + "%" : string.Empty, 10, new Vector2(-10, 0), new Vector2(80, 28), UiKit.TextMute, FontStyle.Bold);
+            pauseModalInput = modal.gameObject.AddComponent<CanvasGroup>();
+            Cta(modal, "Back to title", "返回主菜单", AnchorTL, new Vector2(330, actionY), new Vector2(240, 54), new Color(.45f, .57f, .64f), false, OpenExitRunDialog, 15);
+            Cta(modal, "Resume", "继续探索", AnchorTL, new Vector2(590, actionY), new Vector2(480, 54), accent, true, Resume, 17);
         }
-
-        if (!paused)
+        else
         {
-            int ownedWeapons = 0, evolvedWeapons = 0;
-            for (int i = 0; i < 5; i++) { if (Stats.Weapons[i] > 0) ownedWeapons++; if (Stats.EvolvedWeapons[i]) evolvedWeapons++; }
-            string summary = CurrentCharacter.Name + "  ·  武器 " + ownedWeapons + "/5  ·  进化 " + evolvedWeapons + "/5" +
-                (victory ? "  ·  SECTOR CLEARED" : defeat ? "  ·  下次会走得更远" : string.Empty);
-            Lt(modal, summary, 13, new Vector2(334, touchControls ? -488 : -476), new Vector2(736, 22), UiKit.TextMute, FontStyle.Bold).gameObject.name = "Result summary";
+            Cta(modal, "Back to title", "返回主菜单", AnchorTL, new Vector2(330, actionY), new Vector2(240, 54), new Color(.45f, .57f, .64f), false, RestartRun, 15);
+            Cta(modal, "Play again", "再次探索", AnchorTL, new Vector2(590, actionY), new Vector2(238, 54), accent, true, PlayAgain, 17);
+            Lm(modal, Bilingual($"本局获得 +{earnedStarSouls} 星魄", $"+{earnedStarSouls} Star Souls earned"), 16,
+                new Vector2(848, actionY), new Vector2(222, touchControls ? 68 : 54), GameRules.Gold, FontStyle.Bold);
         }
+    }
 
-        Button primaryAction = paused
-            ? Cta(modal, "Resume", "继续探索", AnchorTL, new Vector2(590, touchControls ? -522 : -510), new Vector2(480, 54), accent, true, Resume, 17)
-            : Cta(modal, "Play again", "再次探索", AnchorTL, new Vector2(590, touchControls ? -522 : -510), new Vector2(480, 54), accent, true, PlayAgain, 17);
-        Cta(modal, "Back to title", "返回主菜单", AnchorTL, new Vector2(330, touchControls ? -522 : -510), new Vector2(240, 54), new Color(.45f, .57f, .64f), false, RestartRun, 15);
-        primaryAction.transform.SetAsLastSibling();
+    private void OpenExitRunDialog()
+    {
+        if (State != RunState.Paused || exitRunDialog != null) return;
+        pauseModalInput.interactable = false;
+        var scrim = NewUI<Image>("Exit run confirmation", statePanel.transform);
+        Stretch(scrim.rectTransform);
+        scrim.color = new Color(.008f, .016f, .024f, .88f);
+        exitRunDialog = scrim.gameObject;
+        var modal = Frame(scrim.transform, "Exit run dialog", AnchorCC, Vector2.zero, new Vector2(565, 280), GameRules.Gold, 1f);
+        Ct(modal, Bilingual("结束本局？", "End this run?"), 31, new Vector2(0, -32), new Vector2(500, 55), UiKit.TextMain, FontStyle.Bold);
+        Ct(modal, Bilingual("确认后将立即按当前进度结算，并进入失败页面。", "Confirm to settle your current progress and open the defeat screen."),
+            18, new Vector2(0, -105), new Vector2(474, 70), UiKit.TextDim);
+        var cancel = Cta(modal, "Cancel exit run", Bilingual("取消", "Cancel"), AnchorTL, new Vector2(34, -183), new Vector2(232, 53), GameRules.Cyan, false, CloseExitRunDialog, 17);
+        Cta(modal, "Confirm exit run", Bilingual("确认结算", "Settle run"), AnchorTR, new Vector2(-34, -183), new Vector2(232, 53), GameRules.Gold, true, ConfirmExitRun, 17);
+        if (UnityEngine.EventSystems.EventSystem.current != null)
+            UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(cancel.gameObject);
+    }
+
+    private void CloseExitRunDialog()
+    {
+        if (exitRunDialog == null) return;
+        exitRunDialog.SetActive(false);
+        Destroy(exitRunDialog);
+        exitRunDialog = null;
+        if (pauseModalInput != null) pauseModalInput.interactable = true;
+    }
+
+    private void ConfirmExitRun()
+    {
+        if (State != RunState.Paused || exitRunDialog == null) return;
+        CloseExitRunDialog();
+        statePanel.SetActive(false);
+        Finish(false);
     }
 
     private void StatTile(Transform parent, string name, string label, string value, float x, Color accent, float width = 168)
@@ -273,23 +291,12 @@ public partial class GameBootstrap
         Lt(card, "LV " + Level, 10, new Vector2(238, -76), new Vector2(68, 20), accent, FontStyle.Bold);
         Lt(card, CurrentCharacter.Name, 26, new Vector2(36, -532), new Vector2(300, 32), UiKit.TextMain, FontStyle.Bold);
         Lt(card, CurrentCharacter.CallSign, 11, new Vector2(37, -568), new Vector2(300, 16), accent, FontStyle.Bold);
-        Lt(card, "时间 " + GameRules.TimeLabel(Elapsed) + "      等级 " + Level + "      击杀 " + Kills, 11, new Vector2(36, -594), new Vector2(300, 16), UiKit.TextDim, FontStyle.Bold);
 
         Art(card, "Sheet divider", UiKit.Solid, new Color(1, 1, 1, .06f), AnchorTL, new Vector2(338, -70), new Vector2(1, 470));
-        var viewport = Node(card, "Sheet viewport", AnchorTL, new Vector2(356, -62), new Vector2(612, 500));
-        var viewportBg = viewport.gameObject.AddComponent<Image>();
-        viewportBg.color = new Color(0, 0, 0, 0); viewportBg.raycastTarget = true;
-        viewport.gameObject.AddComponent<RectMask2D>();
-        var scroll = viewport.gameObject.AddComponent<ScrollRect>();
-        scroll.horizontal = false; scroll.vertical = true; scroll.movementType = ScrollRect.MovementType.Clamped;
-        scroll.scrollSensitivity = 30f; scroll.inertia = true; scroll.decelerationRate = .12f;
-        var content = Node(viewport, "Sheet content", AnchorTL, Vector2.zero, new Vector2(612, 520));
-        content.anchorMin = new Vector2(0, 1); content.anchorMax = new Vector2(1, 1);
-        content.pivot = new Vector2(.5f, 1); content.anchoredPosition = Vector2.zero;
-        scroll.viewport = viewport; scroll.content = content;
+        var content = Node(card, "Sheet content", AnchorTL, new Vector2(356, -62), new Vector2(612, 532));
         var stats = new[]
         {
-            new KeyValuePair<string, string>("伤害", "×" + Stats.Damage.ToString("0.00")),
+            new KeyValuePair<string, string>("攻击力", Player.AttackPower.ToString("0.##")),
             new KeyValuePair<string, string>("攻击速度", "×" + Stats.Haste.ToString("0.00")),
             new KeyValuePair<string, string>("移动速度", Stats.Speed.ToString("0.00")),
             new KeyValuePair<string, string>("暴击率", Mathf.RoundToInt(Stats.Crit * 100) + "%"),
@@ -309,71 +316,128 @@ public partial class GameBootstrap
             Ct(tile, stats[i].Value, 18, new Vector2(0, -30), new Vector2(108, 26), UiKit.TextMain, FontStyle.Bold, displayFont);
         }
 
-        Art(content, "Weapons mark", UiKit.Solid, UiKit.Alpha(accent, .8f), AnchorTL, new Vector2(2, -152), new Vector2(3, 12));
-        Lt(content, UiKit.Track("武器"), 9, new Vector2(12, -152), new Vector2(300, 14), UiKit.TextMute, FontStyle.Bold);
-        HLine(content, "Weapons rule", 2f, -168f, 1f, new Color(1, 1, 1, .05f));
-        for (int i = 0; i < 5; i++)
+        AddSheetRewardTabs(content, accent);
+    }
+
+    private void AddSheetRewardTabs(RectTransform content, Color accent)
+    {
+        var pageSize = content.sizeDelta;
+        var affixes = Node(content, "Special upgrade page", AnchorTL, Vector2.zero, pageSize);
+        var statUpgrades = Node(content, "Stat upgrade page", AnchorTL, Vector2.zero, pageSize);
+        PopulateSheetRewards(affixes, false, accent);
+        PopulateSheetRewards(statUpgrades, true, accent);
+        HLine(content, "Reward tab rule", 2f, -184f, 1f, UiKit.Alpha(accent, .25f));
+
+        Button MakeTab(string nodeName, string caption, float x)
         {
-            int level = Stats.Weapons[i]; bool unlocked = level > 0; bool evolved = Stats.EvolvedWeapons[i];
-            var row = Node(content, "Sheet weapon", AnchorTL, new Vector2(0, -172 - i * 34), new Vector2(612, 30));
-            Art(row, "Rule", UiKit.Solid, new Color(1, 1, 1, .055f), new Vector2(0, 0), new Vector2(1, 0), new Vector2(.5f, 0), Vector2.zero, new Vector2(0, 1));
-            var icon = Art(row, "Icon", GetSprite("Icons/" + GameRules.IconAsset(i)), unlocked ? (evolved ? Color.Lerp(Color.white, GameRules.Gold, .25f) : Color.white) : new Color(1, 1, 1, .18f), AnchorTL, new Vector2(6, -4), new Vector2(22, 22));
-            icon.preserveAspect = true;
-            Lm(row, unlocked ? WeaponName(i) : "—  未解锁", 12, new Vector2(36, 0), new Vector2(110, 26), unlocked ? (evolved ? GameRules.Gold : UiKit.TextMain) : UiKit.TextMute, FontStyle.Bold);
-            if (unlocked)
+            var tab = Node(content, nodeName, AnchorTL, new Vector2(x, -143), new Vector2(165, 42));
+            var hit = tab.gameObject.AddComponent<Image>();
+            hit.color = Color.clear;
+            var button = tab.gameObject.AddComponent<Button>();
+            button.targetGraphic = hit;
+            button.transition = Selectable.Transition.None;
+            Ct(tab, caption, 16, new Vector2(0, -6), new Vector2(164, 30), UiKit.TextMain, FontStyle.Bold);
+            return button;
+        }
+        var statTab = MakeTab("Stat upgrade tab", Bilingual("属性强化", "Stat upgrades"), 2);
+        var specialTab = MakeTab("Special upgrade tab", Bilingual("特殊强化", "Special upgrades"), 175);
+        var underline = Art(content, "Active reward tab", UiKit.Solid, accent, AnchorTL, new Vector2(2, -182), new Vector2(165, 3));
+        void SelectPage(bool showStats)
+        {
+            affixes.gameObject.SetActive(!showStats);
+            statUpgrades.gameObject.SetActive(showStats);
+            specialTab.GetComponentInChildren<Text>().color = showStats ? UiKit.TextDim : accent;
+            statTab.GetComponentInChildren<Text>().color = showStats ? accent : UiKit.TextDim;
+            underline.rectTransform.anchoredPosition = new Vector2(showStats ? 2 : 175, -182);
+        }
+        specialTab.onClick.AddListener(() => SelectPage(false));
+        statTab.onClick.AddListener(() => SelectPage(true));
+        SelectPage(true);
+    }
+
+    private void PopulateSheetRewards(RectTransform content, bool statUpgrades, Color accent)
+    {
+        var picked = new List<UpgradeOption>();
+        if (statUpgrades)
+        {
+            for (int id = 0; id < Stats.Ranks.Length; id++)
+                if (GameRules.IsStatUpgrade(id) && Stats.Ranks[id] > 0)
+                    picked.Add(GameRules.DescribeOwnedStat(id, Stats));
+        }
+        else
+        {
+            for (int id = 1; id < Stats.Affixes.Length; id++)
             {
-                Rm(row, "Lv " + level + "/" + GameRules.MaxWeaponRank, 9, new Vector2(-8, 0), new Vector2(70, 26), UiKit.TextMain, FontStyle.Bold);
-                if (evolved)
-                {
-                    var evo = Node(row, "Evo", AnchorTL, new Vector2(150, -7), new Vector2(40, 16));
-                    Art(evo, "Fill", UiKit.SoftSmall, new Color(1, 1, 1, .05f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-                    Fill(evo, "Edge", UiKit.SoftSmallEdge, UiKit.Alpha(GameRules.Gold, .5f));
-                    Mc(evo, "已进化", 8, GameRules.Gold, FontStyle.Bold);
-                }
+                if (!Stats.Affixes[id] || !SignatureRules.IsAvailableAffix(id)) continue;
+                var option = SignatureRules.Affix(id);
+                if (!string.IsNullOrEmpty(option.Title)) picked.Add(option);
             }
         }
-
-        Art(content, "Bonuses mark", UiKit.Solid, UiKit.Alpha(accent, .8f), AnchorTL, new Vector2(2, -348), new Vector2(3, 12));
-        Lt(content, UiKit.Track("当前加成"), 9, new Vector2(12, -348), new Vector2(300, 14), UiKit.TextMute, FontStyle.Bold);
-        HLine(content, "Bonuses rule", 2f, -364f, 1f, new Color(1, 1, 1, .05f));
-        var bonuses = new List<string> { "角色被动  " + CurrentCharacter.Passive };
-        if (bossRewardsClaimed[0]) bonuses.Add("超载核心  最终伤害 +30% · 最终攻速 +20% · 暴击率 +20%");
-        if (bossRewardsClaimed[1]) bonuses.Add("凤凰协议  生命 +30 · 护甲 +10% · 回复 +2 · 受击 30% 免疫");
-        if (bossRewardsClaimed[2]) bonuses.Add("星核共鸣  暴击 +30% · 暴击伤害 +50%");
-        if (Stats.BoostDamageMultiplier > 1.001f) bonuses.Add("武装补强  伤害 ×" + Stats.BoostDamageMultiplier.ToString("0.00"));
-        if (Stats.BoostHasteMultiplier > 1.001f) bonuses.Add("武装补强  攻速 ×" + Stats.BoostHasteMultiplier.ToString("0.00"));
-        bonuses.Add("属性加成  伤害 +" + Mathf.RoundToInt(Stats.DamageBonus * 100) + "% · 攻速 +" + Mathf.RoundToInt(Stats.HasteBonus * 100) + "% · 移速 +" + Mathf.RoundToInt(Stats.SpeedBonus * 100) + "%");
-        int ownedWeapons = 0, evolvedWeapons = 0;
-        for (int w = 0; w < 5; w++) { if (Stats.Weapons[w] > 0) ownedWeapons++; if (Stats.EvolvedWeapons[w]) evolvedWeapons++; }
-        if (evolvedWeapons > 0)
+        if (picked.Count == 0)
         {
-            string[] shortNames = { "脉冲", "散射", "光刃", "电弧", "冰枪" };
-            var evolvedNames = new List<string>();
-            for (int w = 0; w < 5; w++) if (Stats.EvolvedWeapons[w]) evolvedNames.Add(shortNames[w]);
-            bonuses.Add("已进化  " + string.Join("、", evolvedNames));
-        }
-        bonuses.Add("武器 " + ownedWeapons + " / 5 · 已进化 " + evolvedWeapons + " 件");
-        for (int i = 0; i < bonuses.Count; i++)
-        {
-            Art(content, "Bonus bullet", UiKit.Diamond, UiKit.Alpha(accent, .8f), AnchorTL, new Vector2(3, -361 - i * 19), new Vector2(5, 5));
-            Lt(content, bonuses[i], 10, new Vector2(16, -366 - i * 19), new Vector2(588, 18), i == 0 ? UiKit.TextDim : UiKit.TextMain);
+            Lt(content, statUpgrades ? Bilingual("本局尚未获得属性强化", "No stat upgrades acquired this run")
+                : Bilingual("本局尚未选择特殊强化", "No special upgrades selected this run"), 14,
+                new Vector2(2, -205), new Vector2(600, 32), UiKit.TextDim);
+            return;
         }
 
-        float contentHeight = Mathf.Max(500f, 366f + Mathf.Max(0, bonuses.Count - 1) * 19f + 44f);
-        content.sizeDelta = new Vector2(0, contentHeight);
-        if (contentHeight > 500f)
+        const int columns = 5;
+        const float rowHeight = 99f, gridTop = 201f;
+        int rowCount = (picked.Count + columns - 1) / columns;
+        float visibleHeight = Mathf.Min(rowCount, 2) * rowHeight;
+        var viewport = Node(content, "Affix viewport", AnchorTL, new Vector2(0, -gridTop), new Vector2(612, visibleHeight));
+        var grid = Node(viewport, "Owned affixes", AnchorTL, Vector2.zero, new Vector2(612, rowCount * rowHeight));
+        if (rowCount > 2)
         {
-            var barRect = Node(card, "Sheet scrollbar", AnchorTL, new Vector2(974, -66), new Vector2(5, 492));
-            var barBg = barRect.gameObject.AddComponent<Image>();
-            barBg.color = new Color(1, 1, 1, .05f); barBg.raycastTarget = true;
-            var bar = barRect.gameObject.AddComponent<Scrollbar>();
-            var handleRect = Node(barRect, "Handle", AnchorTL, Vector2.zero, new Vector2(5, 80));
-            var handle = handleRect.gameObject.AddComponent<Image>();
-            handle.color = UiKit.Alpha(accent, .55f);
-            bar.handleRect = handleRect; bar.targetGraphic = handle;
-            bar.direction = Scrollbar.Direction.BottomToTop; bar.size = .55f;
-            scroll.verticalScrollbar = bar; scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
-            Rt(card, "滚轮 / 拖动查看全部加成", 9, new Vector2(-36, -584), new Vector2(260, 14), UiKit.TextMute, FontStyle.Bold);
+            var surface = viewport.gameObject.AddComponent<Image>();
+            surface.color = Color.clear;
+            viewport.gameObject.AddComponent<RectMask2D>();
+            var scroll = viewport.gameObject.AddComponent<ScrollRect>();
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 32f;
+            scroll.viewport = viewport;
+            scroll.content = grid;
+        }
+
+        float detailTop = gridTop + visibleHeight + 10f;
+        HLine(content, "Affix detail rule", 2f, -detailTop, 1f, new Color(1, 1, 1, .10f));
+        var detailTitle = Lt(content, statUpgrades ? Bilingual("点击图标查看累计属性加成", "Select an upgrade to view its total bonus")
+            : Bilingual("点击图标查看强化效果", "Select an icon to view its effect"), 15,
+            new Vector2(2, -detailTop - 14), new Vector2(606, 27), UiKit.TextDim, FontStyle.Bold);
+        var description = Lt(content, "", 14, new Vector2(2, -detailTop - 45), new Vector2(606, 75), UiKit.TextMain);
+        Image selectedEdge = null;
+        for (int index = 0; index < picked.Count; index++)
+        {
+            var option = picked[index];
+            var tile = Node(grid, statUpgrades ? "Owned stat " + option.Id : "Owned affix " + (option.Id - 100), AnchorTL,
+                new Vector2(index % columns * 122f, -(index / columns) * rowHeight), new Vector2(120, rowHeight - 3));
+            var hit = tile.gameObject.AddComponent<Image>();
+            hit.color = Color.clear;
+            var button = tile.gameObject.AddComponent<Button>();
+            button.targetGraphic = hit;
+            button.transition = Selectable.Transition.None;
+            var chip = Node(tile, "Affix chip", AnchorTC, Vector2.zero, new Vector2(54, 54));
+            Fill(chip, "Tint", UiKit.SoftSmall, UiKit.Alpha(option.Color, .12f));
+            Fill(chip, "Border", UiKit.SoftSmallEdge, UiKit.Alpha(option.Color, .42f));
+            var edge = Fill(chip, "Selected affix", UiKit.SoftSmallEdge, option.Color);
+            edge.enabled = false;
+            var icon = statUpgrades ? GetSprite("Icons/" + GameRules.IconAsset(option.Id)) : SignatureInsignia(option.Id - 100);
+            Art(chip, statUpgrades ? "Stat icon" : "Affix icon", icon, statUpgrades ? Color.white : UiKit.Light(option.Color, .26f),
+                AnchorCC, Vector2.zero, new Vector2(46, 46)).preserveAspect = true;
+            var name = Ct(tile, option.Title, 13, new Vector2(0, -57), new Vector2(118, 38), UiKit.TextMain, FontStyle.Bold);
+            name.lineSpacing = 1f;
+            if (statUpgrades && Stats.Ranks[option.Id] > 1)
+                Rt(tile, "×" + Stats.Ranks[option.Id], 11, new Vector2(-2, -3), new Vector2(30, 18), option.Color, FontStyle.Bold);
+            button.onClick.AddListener(() =>
+            {
+                if (selectedEdge != null) selectedEdge.enabled = false;
+                selectedEdge = edge;
+                selectedEdge.enabled = true;
+                detailTitle.text = option.Title;
+                detailTitle.color = option.Color;
+                description.text = option.Description;
+            });
         }
     }
 
@@ -394,18 +458,11 @@ public partial class GameBootstrap
         statePanel.GetComponent<Image>().color = UiKit.Ink;
         var panel = (RectTransform)statePanel.transform;
 
-        Sprite backdrop = SpriteResource("arena");
-        if (backdrop != null)
-        {
-            var art = Art(panel, "Archive backdrop", backdrop, new Color(.22f, .36f, .46f, .2f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-            var fitter = art.gameObject.AddComponent<AspectRatioFitter>();
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
-            fitter.aspectRatio = backdrop.rect.width / backdrop.rect.height;
-        }
-        Art(panel, "Wash", UiKit.Solid, new Color(.012f, .024f, .038f, .96f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-        var grid = Art(panel, "Grid", UiKit.Grid, UiKit.Alpha(GameRules.Cyan, .016f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero); grid.type = Image.Type.Tiled;
-        Art(panel, "Vignette", UiKit.Vignette, new Color(0, 0, 0, .44f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
-        Art(panel, "Scanlines", UiKit.Scanlines, new Color(0, 0, 0, .08f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
+        var ruins = AddIllustratedBackdrop(panel, "title-crystal-sanctum");
+        ruins.rectTransform.localScale = new Vector3(-1f, 1f, 1f);
+        ruins.color = new Color(.72f, .84f, .90f, .20f);
+        Fill(panel, "Archive indigo wash", UiKit.Solid, UiKit.Rgb(0x081625, .30f));
+        Fill(panel, "Archive edge shade", UiKit.Vignette, UiKit.Rgb(0x030B15, .38f));
 
         var archive = Node(panel, "Phone archive layout", AnchorCC, new Vector2(0f, touchControls ? 0f : 26f), new Vector2(1440, touchControls ? 810f / MobilePageScale : 810f));
         if (touchControls) archive.localScale = Vector3.one * MobilePageScale;
@@ -416,13 +473,21 @@ public partial class GameBootstrap
         Lt(panel, UiKit.Track("PILOT ARCHIVE"), 11, new Vector2(74, -34), new Vector2(560, 18), UiKit.Alpha(GameRules.Cyan, .95f), FontStyle.Bold);
         Art(panel, "Title accent", UiKit.Solid, GameRules.Cyan, AnchorTL, new Vector2(48, -54), new Vector2(3, 44));
         Lt(panel, "选择你的共鸣者", 42, new Vector2(60, -50), new Vector2(touchControls ? 780 : 620, touchControls ? 72 : 56), UiKit.TextMain, FontStyle.Bold);
-        float headerShift = touchControls ? 22f : 0f;
+        float headerShift = touchControls ? -8f : 0f;
         characterFeatureIndex = Rt(panel, "01 / 05", 30, new Vector2(-66, -40), new Vector2(150, 38), GameRules.Cyan, FontStyle.Bold, displayFont);
-        Rt(panel, UiKit.Track("ACTIVE FILE"), 10, new Vector2(-66, -76), new Vector2(140, 16), UiKit.TextMute, FontStyle.Bold);
+        Rt(panel, UiKit.Track("ACTIVE FILE"), 10, new Vector2(-66, touchControls ? -86 : -76), new Vector2(140, 16), UiKit.TextMute, FontStyle.Bold);
         HLine(panel, "Header divider", 56f, -136f - headerShift, 1f, new Color(1, 1, 1, .08f));
 
         var feature = Node(panel, "Featured pilot", AnchorTL, new Vector2(48, -148 - headerShift), new Vector2(452, 590));
         // The portrait is the visual anchor. Keep one editorial rule and a soft wash instead of a card frame.
+        // Registration marks sit just outside the portrait, like a printed archive plate.
+        Color brass = UiKit.Alpha(GameRules.Gold, .54f);
+        for (int i = 0; i < 7; i++)
+        {
+            float length = i % 3 == 0 ? 15f : 6f;
+            Art(feature, "Plate graduation", UiKit.Solid, brass, AnchorTL, new Vector2(67f - length, -56f - i * 45f), new Vector2(length, 1.5f));
+        }
+        Art(feature, "Plate marker", UiKit.Diamond, brass, AnchorTL, new Vector2(60f, -16f), new Vector2(9f, 9f));
         characterFeatureEdge = Art(feature, "Edge", UiKit.Solid, UiKit.Alpha(CurrentCharacter.Accent, .58f), Vector2.zero, new Vector2(0, 1), new Vector2(0, .5f), Vector2.zero, new Vector2(3, -128));
         characterFeatureGlow = Art(feature, "Portrait glow", UiKit.Glow, UiKit.Alpha(CurrentCharacter.Accent, .08f), AnchorTC, new Vector2(0, -16), new Vector2(430, 470));
         characterFeaturePortrait = Art(feature, "Featured portrait", null, Color.white, AnchorTC, new Vector2(0, -16), new Vector2(320, 420));
@@ -442,14 +507,14 @@ public partial class GameBootstrap
             characterStatValues[s] = Rm(row, "2 / 5", 10, new Vector2(-4, 0), new Vector2(50, 20), UiKit.TextMute, FontStyle.Bold);
         }
 
-        var dossier = Node(panel, "Pilot dossier", AnchorTL, new Vector2(516, -148 - headerShift), new Vector2(876, 304));
+        float traitTop = touchControls ? -85f : -104f;
+        var dossier = Node(panel, "Pilot dossier", AnchorTL, new Vector2(516, -148 - headerShift), new Vector2(876, touchControls ? 261 : 276));
+        Fill(dossier, "Smoked dossier glass", UiKit.SoftSmall, UiKit.Rgb(0x081621, .77f));
         Art(dossier, "Dossier rule", UiKit.Solid, new Color(1, 1, 1, .16f), Vector2.zero, new Vector2(0, 1), new Vector2(0, .5f), Vector2.zero, new Vector2(3, -4));
-        // Phone body copy is set one step larger so the dossier stays readable at arm's length.
-        int bodySize = touchControls ? 16 : 13, detailSize = touchControls ? 15 : 12;
-        characterFeatureQuote = Lt(dossier, "", touchControls ? 24 : 21, new Vector2(28, -20), new Vector2(800, 32), GameRules.Cyan);
-        characterFeatureStory = Lt(dossier, "", bodySize, new Vector2(28, -58), new Vector2(810, 54), UiKit.TextDim);
-        HLine(dossier, "Divider", 26f, -118f, 1f, new Color(1, 1, 1, .07f));
-        var weaponBox = Node(dossier, "Weapon dossier", AnchorTL, new Vector2(24, -104), new Vector2(402, touchControls ? 172 : 160));
+        characterFeatureQuote = Lt(dossier, "", 21, new Vector2(28, touchControls ? -9 : -20), new Vector2(800, 32), GameRules.Cyan);
+        characterFeatureStory = Lt(dossier, "", touchControls ? 14 : 13, new Vector2(28, touchControls ? -42 : -58), new Vector2(810, 40), UiKit.TextDim);
+        if (touchControls) characterFeatureStory.lineSpacing = 1f;
+        var weaponBox = Node(dossier, "Weapon dossier", AnchorTL, new Vector2(24, traitTop), new Vector2(402, 90));
         Art(weaponBox, "Rule", UiKit.Solid, new Color(1, 1, 1, .10f), new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -2), new Vector2(0, 1));
         var weaponChip = Node(weaponBox, "Weapon icon frame", AnchorTL, new Vector2(12, -12), new Vector2(42, 42));
         Art(weaponChip, "Fill", UiKit.SoftSmall, new Color(.02f, .05f, .07f, .95f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
@@ -458,9 +523,9 @@ public partial class GameBootstrap
         characterFeatureWeaponIcon.preserveAspect = true;
         Lt(weaponBox, UiKit.Track("本命武器"), 9, new Vector2(64, -11), new Vector2(320, 16), UiKit.TextMute, FontStyle.Bold);
         characterFeatureWeapon = Lt(weaponBox, "", 17, new Vector2(64, -26), new Vector2(320, 24), UiKit.TextMain, FontStyle.Bold);
-        characterFeatureWeaponDesc = Lt(weaponBox, "", detailSize, new Vector2(14, -54), new Vector2(376, touchControls ? 108 : 88), UiKit.TextDim);
+        characterFeatureWeaponDesc = Lt(weaponBox, "", touchControls ? 13 : 12, new Vector2(14, -55), new Vector2(376, 34), UiKit.TextDim);
 
-        var passiveBox = Node(dossier, "Passive dossier", AnchorTL, new Vector2(444, -104), new Vector2(402, touchControls ? 172 : 160));
+        var passiveBox = Node(dossier, "Passive dossier", AnchorTL, new Vector2(444, traitTop), new Vector2(402, 90));
         Art(passiveBox, "Rule", UiKit.Solid, new Color(1, 1, 1, .10f), new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -2), new Vector2(0, 1));
         var passiveChip = Node(passiveBox, "Passive icon frame", AnchorTL, new Vector2(12, -12), new Vector2(42, 42));
         Art(passiveChip, "Fill", UiKit.SoftSmall, new Color(.02f, .05f, .07f, .95f), Vector2.zero, Vector2.one, AnchorCC, Vector2.zero, Vector2.zero);
@@ -468,7 +533,24 @@ public partial class GameBootstrap
         Art(passiveChip, "Passive glyph", UiKit.Diamond, Color.white, new Vector2(.5f, .5f), new Vector2(.5f, .5f), AnchorCC, Vector2.zero, new Vector2(18, 18));
         Lt(passiveBox, UiKit.Track("专属被动"), 9, new Vector2(64, -11), new Vector2(320, 16), UiKit.TextMute, FontStyle.Bold);
         characterFeaturePassive = Lt(passiveBox, "", 17, new Vector2(64, -26), new Vector2(320, 24), UiKit.TextMain, FontStyle.Bold);
-        characterFeaturePassiveDesc = Lt(passiveBox, "", detailSize, new Vector2(14, -54), new Vector2(376, touchControls ? 108 : 88), UiKit.TextDim);
+        characterFeaturePassiveDesc = Lt(passiveBox, "", touchControls ? 13 : 12, new Vector2(14, -55), new Vector2(376, 34), UiKit.TextDim);
+
+        var skillBox = Node(dossier, "Active skill dossier", AnchorTL, new Vector2(24, touchControls ? -177 : -189), new Vector2(822, touchControls ? 88 : 87));
+        var heading = Node(skillBox, "Skill heading", AnchorTL, new Vector2(16, -7), new Vector2(600, 29));
+        var rowLayout = heading.gameObject.AddComponent<HorizontalLayoutGroup>();
+        rowLayout.childAlignment = TextAnchor.MiddleLeft;
+        rowLayout.spacing = 10f;
+        rowLayout.childControlWidth = true;
+        rowLayout.childControlHeight = false;
+        rowLayout.childForceExpandWidth = false;
+        rowLayout.childForceExpandHeight = false;
+        characterFeatureSkill = Lt(heading, "", 18, Vector2.zero, new Vector2(0, 29), UiKit.TextMain, FontStyle.Bold);
+        characterFeatureSkill.alignment = TextAnchor.MiddleLeft;
+        characterFeatureSkillLabel = Lt(heading, "主动技能", 11, Vector2.zero, new Vector2(0, 21), GameRules.Cyan, FontStyle.Bold);
+        characterFeatureSkillLabel.alignment = TextAnchor.MiddleLeft;
+        characterFeatureSkillCooldown = Rt(skillBox, "", 12, new Vector2(-16, -12), new Vector2(160, 22), GameRules.Cyan, FontStyle.Bold);
+        characterFeatureSkillDesc = Lt(skillBox, "", touchControls ? 13 : 14, new Vector2(16, -35), new Vector2(790, touchControls ? 50 : 44), UiKit.TextMain);
+        characterFeatureSkillDesc.lineSpacing = 1.04f;
 
         for (int i = 0; i < CharacterRoster.All.Length; i++)
         {

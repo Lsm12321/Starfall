@@ -10,9 +10,9 @@ public partial class GameBootstrap
     private const float IntroSkipFade = .22f;
     private static bool launchIntroPlayed;
 
-    private CanvasGroup launchIntro, introMenuInput, introWordmark;
+    private CanvasGroup launchIntro, introForeground, introWordmark;
     private StarfallIntroGraphic introOrbits;
-    private Image introBackdrop;
+    private Image introShade;
     private float introTime, introClockStart = -1f, introSkipStart, introSkipAlpha;
     private bool introSkipping;
 
@@ -25,25 +25,18 @@ public partial class GameBootstrap
         launchIntroPlayed = true;
 
         // The menu is already laid out underneath the intro for the final crossfade.
-        introMenuInput = statePanel.AddComponent<CanvasGroup>();
-        introMenuInput.interactable = false;
-        introMenuInput.blocksRaycasts = false;
+        introForeground = menuForeground.gameObject.AddComponent<CanvasGroup>();
+        introForeground.interactable = false;
+        introForeground.blocksRaycasts = false;
 
         Image cover = NewUI<Image>("Launch intro", canvas.transform);
         Stretch(cover.rectTransform);
-        cover.color = new Color(.004f, .011f, .022f);
         cover.raycastTarget = true;
         launchIntro = cover.gameObject.AddComponent<CanvasGroup>();
         RectTransform root = cover.rectTransform;
 
-        Sprite ruins = SpriteResource("arena");
-        if (ruins != null)
-        {
-            introBackdrop = Fill(root, "Ruins silhouette", ruins, new Color(.36f, .56f, .72f, .16f));
-            var fitter = introBackdrop.gameObject.AddComponent<AspectRatioFitter>();
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
-            fitter.aspectRatio = ruins.rect.width / ruins.rect.height;
-        }
+        // One menu illustration stays in place beneath both the intro and the menu controls.
+        introShade = cover;
         Fill(root, "Orbit halo", UiKit.Vignette, new Color(0f, .008f, .02f, .76f));
         introOrbits = NewUI<StarfallIntroGraphic>("Orbital animation", root);
         Stretch(introOrbits.rectTransform);
@@ -85,12 +78,13 @@ public partial class GameBootstrap
             launchIntro.gameObject.SetActive(false);
             Destroy(launchIntro.gameObject);
             launchIntro = null;
-            if (introMenuInput != null)
+            if (introForeground != null)
             {
-                introMenuInput.interactable = true;
-                introMenuInput.blocksRaycasts = true;
-                Destroy(introMenuInput);
-                introMenuInput = null;
+                introForeground.alpha = 1f;
+                introForeground.interactable = true;
+                introForeground.blocksRaycasts = true;
+                Destroy(introForeground);
+                introForeground = null;
             }
             return true;
         }
@@ -117,11 +111,8 @@ public partial class GameBootstrap
         var wordmark = (RectTransform)introWordmark.transform;
         wordmark.anchoredPosition = new Vector2(0f, Mathf.Lerp(-17f, 0f, reveal));
         wordmark.localScale = Vector3.one * Mathf.Lerp(.965f, 1f, reveal);
-        if (introBackdrop != null)
-        {
-            introBackdrop.color = new Color(.36f, .56f, .72f, Mathf.Lerp(.15f, .48f, Ease01(.08f, 2.15f, introTime)));
-            introBackdrop.rectTransform.localScale = Vector3.one * Mathf.Lerp(1.055f, 1.02f, reveal);
-        }
+        introShade.color = new Color(.004f, .011f, .022f, Mathf.Lerp(.94f, .70f, Ease01(.08f, 2.15f, introTime)));
+        introForeground.alpha = 1f - launchIntro.alpha;
         introOrbits.Seek(introTime);
     }
 

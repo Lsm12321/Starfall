@@ -39,7 +39,7 @@ public sealed class RunSmokeCheck : MonoBehaviour
     {
         if (complete) return;
         // Keep running after a failed check so the report and screenshots cover the whole run.
-        if (Time.realtimeSinceStartup - started > 55) { errors.Add("Smoke test exceeded 55 seconds."); Finish(); }
+        if (Time.realtimeSinceStartup - started > 75) { errors.Add("Smoke test exceeded 75 seconds."); Finish(); }
     }
     private void Check(bool condition, string name) { checks.Add((condition ? "PASS " : "FAIL ") + name); if (!condition) errors.Add(name); }
     private void Invoke(GameBootstrap game, string method, params object[] args)
@@ -57,6 +57,53 @@ public sealed class RunSmokeCheck : MonoBehaviour
         Destroy(image);
         yield return null;
     }
+    private IEnumerator ValidateAutoTargeting(GameBootstrap game)
+    {
+        var selectTarget = typeof(PlayerActor).GetMethod("FindTarget", BindingFlags.Instance | BindingFlags.NonPublic);
+        var player = game.Player;
+        player.enabled = false;
+        Vector2 origin = player.transform.position;
+        float range = GameRules.AutoTargetRange;
+        EnemyActor Pick(float radius, HashSet<EnemyActor> excluded = null, bool preferBeacon = true) =>
+            (EnemyActor)selectTarget.Invoke(player, new object[] { origin, radius, excluded, preferBeacon });
+
+        Invoke(game, "SpawnEnemy", EnemyKind.RiftBrute, origin + Vector2.left * 3f);
+        var nearest = game.CombatEnemies[game.CombatEnemies.Count - 1];
+        Invoke(game, "SpawnEnemy", EnemyKind.RiftBrute, origin + Vector2.right * 5f);
+        var marked = game.CombatEnemies[game.CombatEnemies.Count - 1];
+        yield return new WaitUntil(() => nearest.CanReceiveHits && marked.CanReceiveHits);
+        nearest.transform.position = origin + Vector2.left * 3f;
+        marked.transform.position = origin + Vector2.right * 5f;
+        var otherEnemies = new HashSet<EnemyActor>(game.CombatEnemies.Where(e => e != null && e != nearest && e != marked));
+        Check(Pick(range, otherEnemies) == nearest, "Auto-targeting picks the closest enemy when no boss is present");
+
+        Invoke(game, "SpawnBoss");
+        var boss = game.Boss;
+        boss.transform.position = origin + Vector2.up * range;
+        Check(!boss.CanReceiveHits && Pick(range, otherEnemies) == nearest, "Auto-targeting skips a spawning boss within range");
+        yield return new WaitUntil(() => boss.CanReceiveHits);
+        nearest.transform.position = origin + Vector2.left * 3f;
+        marked.transform.position = origin + Vector2.right * 5f;
+        boss.transform.position = origin + Vector2.up * (range + .5f);
+        foreach (var enemy in game.CombatEnemies)
+            if (enemy != null && enemy != nearest && enemy != marked && enemy != boss) otherEnemies.Add(enemy);
+        Check(Pick(range, otherEnemies) == nearest, "Auto-targeting falls back to the closest enemy when a boss is out of range");
+        boss.transform.position = origin + Vector2.up * (GameRules.ArcAcquireRange + .5f);
+        Check(Pick(GameRules.ArcAcquireRange, otherEnemies) == nearest, "Arc acquisition skips a boss outside its shorter range");
+        boss.transform.position = origin + Vector2.up * GameRules.ArcAcquireRange;
+        Check(Pick(GameRules.ArcAcquireRange, otherEnemies) == boss, "Arc acquisition prioritizes a damageable boss at its own range boundary");
+        boss.transform.position = origin + Vector2.up * (range + .5f);
+        marked.BeaconUntil = Time.time + 5f;
+        Check(Pick(range, otherEnemies) == marked, "Hunting Beacon takes priority over a closer lesser enemy");
+        Check(Pick(1f, otherEnemies) == null, "Auto-targeting ignores targets outside the requested range");
+
+        boss.transform.position = origin + Vector2.up * range;
+        Check(Pick(range, otherEnemies) == boss, "Auto-targeting prioritizes a damageable boss at the inclusive range boundary over marked foes");
+        otherEnemies.Add(boss);
+        Check(Pick(range, otherEnemies, preferBeacon: false) == nearest, "Arc jumps skip previously visited bosses and ignore beacon priority");
+        player.enabled = true;
+    }
+
     private IEnumerator ValidateLaunchIntro(GameBootstrap game)
     {
         var intro = GameObject.Find("Launch intro");
@@ -113,11 +160,17 @@ public sealed class RunSmokeCheck : MonoBehaviour
         }
         Check(CharacterRoster.All.Length == 5 && CharacterRoster.All.Count(p => p.Gender.StartsWith("女")) == 4, "Pilot roster has a one-to-four gender split");
         var loadouts = CharacterRoster.All.Select(p => { var stats = new RunStats(); CharacterRoster.ApplyLoadout(p.Id, stats); return stats; }).ToArray();
-        Check(loadouts.All(s => s.Weapons.Count(level => level == 1) == 1) && CharacterRoster.All.Select(p => p.WeaponId).Distinct().Count() == 5, "Every pilot has one distinct signature weapon");
-        Check(loadouts[0].Crit > .19f && loadouts[0].Magnet > 3.5f && loadouts[1].Haste > 1.15f && loadouts[2].ChillDuration > 2.0f && loadouts[2].Pierce >= 1 && loadouts[3].BladeRadiusBonus > .49f && loadouts[3].BladeSpeedMultiplier > 1.19f && loadouts[4].LightningDamage > 1.24f, "All five pilot passives affect combat stats");
+        Check(loadouts.All(s => s.SignatureRank == 1) && CharacterRoster.All.Select(p => p.WeaponId).Distinct().Count() == 5, "Every pilot has one distinct signature weapon");
+        var baseline = new RunStats();
+        bool Near(float actual, float expectedValue) => Mathf.Abs(actual - expectedValue) < .001f;
+        Check(Near(loadouts[0].Crit, baseline.Crit + .08f) && Near(loadouts[0].Magnet, baseline.Magnet), "Lu Heng gains 8 percentage points of crit chance");
+        Check(Near(loadouts[1].CritDamage, baseline.CritDamage + .16f) && Near(loadouts[1].Haste, baseline.Haste), "Qiao Yan gains 16 percentage points of crit damage");
+        Check(Near(loadouts[2].InitialAttack, baseline.InitialAttack + 15f) && loadouts[2].Pierce == baseline.Pierce && Near(loadouts[2].ChillDuration, baseline.ChillDuration), "Lin Che gains 15 initial attack");
+        Check(Near(loadouts[3].Haste, baseline.Haste * 1.2f) && Near(loadouts[3].BladeRadiusBonus, baseline.BladeRadiusBonus) && Near(loadouts[3].BladeSpeedMultiplier, baseline.BladeSpeedMultiplier), "Ji Xian gains 20% attack speed");
+        Check(Near(loadouts[4].AttackPower, baseline.AttackPower * 1.15f) && Near(loadouts[4].LightningDamage, baseline.LightningDamage), "Su Yue gains 15% final damage");
         var reiPortrait = game.GetSprite("portrait_rei"); var yunaPortrait = game.GetSprite("portrait_yuna");
         Check(reiPortrait != null && yunaPortrait != null && reiPortrait.texture.width > 100 && yunaPortrait.texture.height > 100, "Five ComfyUI pilot portraits loaded");
-        var requiredIcons = Enumerable.Range(0, 15).Select(GameRules.IconAsset).Concat(new[] { -1, -2, -3, -4, -5, -6 }.Select(GameRules.IconAsset)).Distinct();
+        var requiredIcons = Enumerable.Range(0, 15).Where(i => i != 11).Select(GameRules.IconAsset).Concat(new[] { -4, -5, -6 }.Select(GameRules.IconAsset)).Distinct();
         var missingIcons = requiredIcons.Where(name => Resources.Load<Texture2D>("Art/UI/Icons/" + name) == null).ToArray();
         Check(missingIcons.Length == 0, "Weapon, stat, reinforcement and boss reward icons load");
         var missingPilots = CharacterRoster.All.Where(p => { var sprite = game.GetSprite("pilot_sprite_" + p.Id.ToString().ToLowerInvariant()); return sprite == null || sprite.texture.width != 512; }).ToArray();
@@ -133,10 +186,13 @@ public sealed class RunSmokeCheck : MonoBehaviour
         Check(pilotCards.All(b => { var image = b.GetComponentsInChildren<Image>().FirstOrDefault(i => i.name == "Pilot portrait"); return image != null && image.preserveAspect && image.rectTransform.rect.height > image.rectTransform.rect.width; }), "Archive cards preserve the portrait aspect ratio");
         var featuredPortrait = FindObjectsByType<Image>(FindObjectsSortMode.None).FirstOrDefault(i => i.name == "Featured portrait");
         Check(featuredPortrait != null && featuredPortrait.preserveAspect && featuredPortrait.sprite != null, "Selected pilot dossier uses a large aspect-preserving portrait");
-        var rinCard = pilotCards.FirstOrDefault(b => b.GetComponentsInChildren<Text>().Any(t => t.text.Contains("白濑 凛") || t.text.Contains("Rin")));
+        var cryoPilot = CharacterRoster.Get(CharacterKind.Rin);
+        var rinCard = pilotCards.FirstOrDefault(b => b.GetComponentsInChildren<Text>()
+            .Any(t => t.text == cryoPilot.Name || t.text == Localization.Translate(cryoPilot.Name)));
         Check(rinCard != null, "Cryo pilot card is discoverable");
         yield return Capture("01-characters");
         AuditEnglish("characters");
+        yield return ValidateArchiveSkills(game, pilotCards);
         if (rinCard != null) rinCard.onClick.Invoke(); yield return null;
         Check(game.CurrentCharacter.Id == CharacterKind.Rin, "Pilot selection changes loadout");
         var start = FindObjectsByType<Button>(FindObjectsSortMode.None).First(b => b.GetComponentInChildren<Text>().text.Contains("出击") || b.GetComponentInChildren<Text>().text.Contains("DEPLOY"));
@@ -146,402 +202,484 @@ public sealed class RunSmokeCheck : MonoBehaviour
         {
             yield return null;
             Canvas.ForceUpdateCanvases();
+            ValidateSafeArea("Signature controls", "Signature telemetry", "Skill touch button", "Dash touch button");
             yield return ValidateMobileUi(game);
         }
-        var arenaFloor = (SpriteRenderer)typeof(GameBootstrap).GetField("arenaFloorRenderer", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(game);
-        Check(game.ArenaStage == 1 && arenaFloor.sprite.texture == Resources.Load<Texture2D>("Art/Arena/arena-floor-stage1") && FindObjectsByType<Image>(FindObjectsInactive.Include, FindObjectsSortMode.None).Any(i => i.name == "Boss portrait" && i.preserveAspect), "Stage-one arena art and aspect-preserving boss portrait are wired into the HUD");
-        var pilotModel = game.Player.GetComponentsInChildren<SpriteRenderer>().FirstOrDefault(r => r.name == "Pilot model");
-        Check(pilotModel != null && pilotModel.sprite == game.GetSprite("pilot_sprite_rin") && pilotModel.sprite.texture.width == 512, "Selected pilot uses her distinct in-game sprite model");
-        var weaponSlotIcons = FindObjectsByType<Image>(FindObjectsSortMode.None).Where(i => i.name == "Weapon glyph").ToArray();
-        Check(weaponSlotIcons.Length == 0, "Upper-right combat loadout panel is removed");
-        Check(game.Stats.Weapons[(int)WeaponKind.Cryo] == 1 && game.Stats.ChillDuration > 1.1f, "Cryo pilot starts with signature weapon and passive");
-        Invoke(game, "SpawnEnemy", EnemyKind.Brute, new Vector2(3, 0));
-        var cryoTarget = game.Nearby(new Vector2(3, 0), .1f).FirstOrDefault(); yield return new WaitForSeconds(.35f);
-        Check(cryoTarget != null && cryoTarget.IsChilled, "Cryo projectiles apply the slow status");
-        Invoke(game, "SpawnEnemy", EnemyKind.Grunt, new Vector2(1.5f, 0));
-        yield return new WaitForSeconds(3.3f);
-        Check(game.Kills > 0, "Automatic targeting and projectile kills enemy");
-        int kills = game.Kills; var pickup = FindObjectsByType<XpPickup>(FindObjectsSortMode.None).FirstOrDefault();
-        if (pickup != null) game.Player.transform.position = pickup.transform.position;
-        yield return new WaitForSeconds(.25f);
-        Check(game.Xp > 0, "XP drops move into player and are collected");
-        game.AddXp(game.XpNeeded); yield return null;
-        Check(game.State == RunState.Upgrade && Time.timeScale == 0, "Level-up pauses battle");
-        var cards = FindObjectsByType<Button>(FindObjectsSortMode.None).Where(b => b.name == "Upgrade card").ToArray();
-        Check(cards.Length == 3, "Three clickable upgrade cards");
-        Check(cards.All(b => { var icon = b.GetComponentsInChildren<Image>().FirstOrDefault(img => img.name == "Skill icon art"); return icon != null && icon.sprite != null; }), "Each upgrade choice displays its dedicated icon");
-        var titles = cards.Select(b => b.GetComponentsInChildren<Text>().First(t => t.name == "Choice title").text).ToArray();
-        Check(titles.Distinct().Count() == 3, "Upgrade choices are unique");
-        var choiceField = typeof(GameBootstrap).GetField("choices", BindingFlags.Instance | BindingFlags.NonPublic);
-        var normalChoices = (List<UpgradeOption>)choiceField.GetValue(game);
-        Check(normalChoices.All(option => option.Flow == UpgradeFlow.Normal && (option.IsWeapon ? game.Stats.Weapons[option.Id] > 0 : option.Id >= 5 && option.Id <= 14)), "Normal upgrades contain attributes or skills for already owned weapons");
-        var survivalFour = new RunStats(); CharacterRoster.ApplyLoadout(CharacterKind.Mei, survivalFour);
-        var survivalTwo = new RunStats(); CharacterRoster.ApplyLoadout(CharacterKind.Yuna, survivalTwo);
-        var survivalThree = new RunStats(); CharacterRoster.ApplyLoadout(CharacterKind.Rei, survivalThree);
-        Check(survivalFour.MaxHealth == 120 && survivalTwo.MaxHealth == 90 && survivalThree.MaxHealth == 100, "Survival stat sets base health to 120 / 100 / 90");
-        var rinLoadout = new RunStats(); CharacterRoster.ApplyLoadout(CharacterKind.Rin, rinLoadout);
-        Check(Mathf.Approximately(rinLoadout.ChillDuration, 2.1f) && rinLoadout.Pierce == 1, "Zero-domain resonance grants +1s chill and +1 pierce");
-        var meiLoadout = new RunStats(); CharacterRoster.ApplyLoadout(CharacterKind.Mei, meiLoadout);
-        Check(Mathf.Approximately(meiLoadout.BladeRadiusBonus, .5f) && Mathf.Approximately(meiLoadout.BladeSpeedMultiplier, 1.2f), "Orbit calibration grants +0.5m radius and +20% blade speed");
-        var healthOnly = new RunStats();
-        for (int i = 0; i < healthOnly.Weapons.Length; i++) healthOnly.Weapons[i] = GameRules.MaxWeaponRank;
-        for (int i = 5; i < healthOnly.Ranks.Length; i++) healthOnly.Ranks[i] = GameRules.MaxRank(i);
-        healthOnly.Ranks[14] = 0;
-        Check(GameRules.Choices(healthOnly).Any(option => option.Id == 14 && option.Description.Contains("生命上限 +20") && option.Description.Contains("恢复 40")), "Health expansion adds +20 maximum health and restores 40 health");
-        var coresAfterOverload = GameRules.BossChoices(2, new[] { true, false, false });
-        var coreAfterTwo = GameRules.BossChoices(3, new[] { true, false, true });
-        Check(coresAfterOverload.Count == 2 && coresAfterOverload.All(option => option.RewardId != 0) && coreAfterTwo.Count == 1 && coreAfterTwo[0].RewardId == 1, "Boss core drafts exclude rewards already taken during the run");
-        Check(GameRules.XpNeeded(1) > 27 && GameRules.XpNeeded(12) > GameRules.XpNeeded(11), "XP thresholds rise to slow repeated upgrade screens");
-        var categoryIds = normalChoices.Select(option => option.IsWeapon || option.Id == 5 || option.Id == 6 || option.Id == 8 || option.Id == 10 || option.Id == 11 ? 0 : option.Id == 12 || option.Id == 13 || option.Id == 14 ? 1 : 2).Distinct().Count();
-        Check(categoryIds == 3, "Normal choices cover three different stat categories");
-        var weaponSkillStats = new RunStats(); weaponSkillStats.Weapons[0] = 2;
-        for (int i = 5; i <= 13; i++) weaponSkillStats.Ranks[i] = GameRules.MaxRank(i);
-        weaponSkillStats.Ranks[5] = 0;
-        var ownedWeaponOnlyDraft = GameRules.Choices(weaponSkillStats);
-        Check(ownedWeaponOnlyDraft.Any(option => option.IsWeapon && option.Id == 0) && ownedWeaponOnlyDraft.All(option => !option.IsWeapon || weaponSkillStats.Weapons[option.Id] > 0), "Normal choices can upgrade an owned weapon but cannot unlock one");
-        var rerollAvoid = new List<int> { 5, 6, 7, 8 };
-        Check(GameRules.Choices(weaponSkillStats, rerollAvoid).All(option => !rerollAvoid.Contains(option.Id)), "Normal rerolls exclude the previous option ids");
-        var weaponDraftStats = new RunStats(); weaponDraftStats.Weapons[0] = 1; weaponDraftStats.Weapons[1] = 1;
-        var weaponAvoid = new List<int> { 0, 1 };
-        Check(GameRules.WeaponChoices(weaponDraftStats, weaponAvoid).All(option => !weaponAvoid.Contains(option.Id)), "Weapon rerolls exclude the previous option ids");
-        var weaponDraftSamples = Enumerable.Range(0, 40).Select(_ => GameRules.WeaponChoices(weaponDraftStats)).ToArray();
-        Check(weaponDraftSamples.All(draft => draft.Count == 3 && draft.Select(option => option.Id).Distinct().Count() == 3 && draft.All(option => option.Flow == UpgradeFlow.Weapon) && draft.All(option => !option.IsWeapon || weaponDraftStats.Weapons[option.Id] == 0 || option.IsEvolution)) && weaponDraftSamples.Any(draft => draft.Any(option => option.Id >= 0 && weaponDraftStats.Weapons[option.Id] == 0)) && weaponDraftSamples.Any(draft => draft.Any(option => option.IsEvolution && weaponDraftStats.Weapons[option.Id] > 0)), "Weapon draft offers only new weapons and evolutions, never weapon rank upgrades");
-        var limitedWeaponStats = new RunStats(); for (int i = 0; i < 5; i++) limitedWeaponStats.Weapons[i] = 1; limitedWeaponStats.Weapons[4] = 0;
-        bool remainingNewWeaponDrawn = Enumerable.Range(0, 40).Any(_ => GameRules.WeaponChoices(limitedWeaponStats).Any(option => option.Id == 4));
-        Check(remainingNewWeaponDrawn && GameRules.WeaponChoices(limitedWeaponStats).Count == 3, "Weapon draft keeps the remaining new weapon alongside owned upgrades");
-        var threeLeftStats = new RunStats(); for (int i = 0; i < 5; i++) threeLeftStats.Weapons[i] = 1; threeLeftStats.EvolvedWeapons[0] = true; threeLeftStats.EvolvedWeapons[1] = true;
-        var threeBefore = GameRules.WeaponChoices(threeLeftStats);
-        var threeAfter = GameRules.WeaponChoices(threeLeftStats, threeBefore.Select(option => option.Id).ToList());
-        Check(threeAfter.Count == 3 && threeAfter.Select(option => option.Id).OrderBy(id => id).SequenceEqual(threeBefore.Select(option => option.Id).OrderBy(id => id)) && !threeAfter.Select(option => option.Id).SequenceEqual(threeBefore.Select(option => option.Id)), "Weapon reroll reshuffles the final three choices instead of freezing them");
-        Check(GameRules.EnemySpawnInterval(230, 2) < GameRules.EnemySpawnInterval(0, 0) && GameRules.EnemyTimeMultiplier(230) < 1.4f && GameRules.BossEnemyMultiplier(2) < 1.3f, "Enemy density grows faster than the gradual stage stat curve");
-        var normalRerollField = typeof(GameBootstrap).GetField("normalRerolls", BindingFlags.Instance | BindingFlags.NonPublic);
-        var weaponRerollField = typeof(GameBootstrap).GetField("weaponRerolls", BindingFlags.Instance | BindingFlags.NonPublic);
-        Check((int)normalRerollField.GetValue(game) == 3 && (int)weaponRerollField.GetValue(game) == 1, "Rerolls start with three normal charges and one weapon charge");
-        var beforeRerollIds = ((List<UpgradeOption>)choiceField.GetValue(game)).Select(option => option.Id).ToList();
-        FindObjectsByType<Button>(FindObjectsSortMode.None).First(b => b.name == "Reroll").onClick.Invoke();
-        Check(game.State == RunState.Upgrade, "Reroll refreshes choices while preserving pause");
-        var afterRerollIds = ((List<UpgradeOption>)choiceField.GetValue(game)).Select(option => option.Id).ToList();
-        Check(afterRerollIds.Count > 0 && afterRerollIds.All(id => !beforeRerollIds.Contains(id)), "Rerolled choices avoid every option from the previous roll");
-        Check((int)normalRerollField.GetValue(game) == 2 && (int)weaponRerollField.GetValue(game) == 1, "A normal reroll spends only the normal charge");
-        var capped = new RunStats();
-        for (int i = 0; i < 5; i++) { capped.Weapons[i] = GameRules.MaxWeaponRank; capped.EvolvedWeapons[i] = true; }
-        for (int i = 5; i < 15; i++) capped.Ranks[i] = GameRules.MaxRank(i);
-        Check(GameRules.Choices(capped).Count == 0 && GameRules.WeaponChoices(capped).Count == 0,
-            "A completed armory and capped stats offer no additional choices");
-        capped.Weapons[0] = 1;
-        capped.Ranks[12]--;
-        var remainingUpgrade = GameRules.Choices(capped);
-        Check(remainingUpgrade.Count == 1 && remainingUpgrade[0].Id == 12,
-            "A completed armory offers only uncapped stats, even with weapon ranks remaining");
-        Check(GameRules.MaxRank(11) == 3 && Enumerable.Range(0, 3).Sum(GameRules.PierceUpgradeAtRank) == 3,
-            "Piercing Core awards +1 per rank and caps at rank three");
-        float damageCurve = Enumerable.Range(0, GameRules.MaxRank(5)).Sum(GameRules.DamageUpgradeAtRank);
-        float hasteCurve = Enumerable.Range(0, GameRules.MaxRank(6)).Sum(GameRules.HasteUpgradeAtRank);
-        float speedCurve = Enumerable.Range(0, GameRules.MaxRank(7)).Sum(GameRules.SpeedUpgradeAtRank);
-        Check(Mathf.Approximately(damageCurve, 2.50f) && Mathf.Approximately(hasteCurve, 1.74f)
-            && Mathf.Approximately(speedCurve, .50f) && GameRules.MaxRank(7) == 5,
-            "Damage, haste and speed upgrades reach their expected additive totals at their rank caps");
-        float armorCurve = 0f, regenerationCurve = 0f;
-        for (int rank = 0; rank < GameRules.MaxRank(13); rank++) armorCurve += GameRules.ArmorUpgradeAtRank(rank);
-        for (int rank = 0; rank < GameRules.MaxRank(12); rank++) regenerationCurve += GameRules.RegenerationUpgradeAtRank(rank);
-        Check(armorCurve > .39f && armorCurve < .41f && Mathf.Approximately(regenerationCurve, 7f) && GameRules.MaxRank(12) == 5 && GameRules.MaxRank(13) == 5,
-            "Armor and regeneration cap at five ranks");
-        var zones = new RunStats
+        Check(game.Stats.SignatureWeapon == 4 && game.Stats.SignatureRank == 1, "Cryo pilot starts at signature rank 1");
+        const BindingFlags runFields = BindingFlags.Instance | BindingFlags.NonPublic;
+        int Rerolls(string name) => (int)typeof(GameBootstrap).GetField(name, runFields).GetValue(game);
+        var talents = (TalentProgress)typeof(GameBootstrap).GetField("talentProgress", runFields).GetValue(game);
+        int Granted(TalentTrack track) => TalentTree.Nodes.Where(n => talents.Owns(n) && n.Track == track).Sum(n => (int)n.Amount);
+        Check(Rerolls("normalRerolls") == 1 + Granted(TalentTrack.StatReroll) && Rerolls("weaponRerolls") == Granted(TalentTrack.SpecialReroll), "Run starts with one stat reroll and zero special rerolls before talents");
+        int[] expectedBossHp = { 6000, 80000, 320000 };
+        for (int stage = 1; stage <= 3; stage++)
         {
-            DamageBonus = .5f, HasteBonus = .25f, SpeedBonus = .1f,
-            TalentHasteMultiplier = 1.16f, CoreDamageMultiplier = 1.30f,
-            CoreSpeedMultiplier = 1.18f, BoostDamageMultiplier = 1.1f, BoostHasteMultiplier = 1.08f
-        };
-        Check(Mathf.Approximately(zones.Damage, 1.5f * 1.30f * 1.1f) && Mathf.Approximately(zones.Haste, 1.25f * 1.16f * 1.08f) && Mathf.Approximately(zones.Speed, 5.2f * 1.1f * 1.18f),
-            "Additive upgrades stay separate from talent, boss core and armament multipliers");
-        float pulseStart = GameRules.PulseDamage(1) / GameRules.PulseInterval(1, 1);
-        float pulseMax = GameRules.PulseDamage(GameRules.MaxWeaponRank) / GameRules.PulseInterval(GameRules.MaxWeaponRank, 1);
-        float scatterStart = GameRules.ScatterDamage(1) * GameRules.ScatterPellets(1) / GameRules.ScatterInterval(1, 1);
-        float scatterMax = GameRules.ScatterDamage(GameRules.MaxWeaponRank) * GameRules.ScatterPellets(GameRules.MaxWeaponRank) / GameRules.ScatterInterval(GameRules.MaxWeaponRank, 1);
-        float arcStart = GameRules.ArcDamage(1) * GameRules.ArcTargets(1) / GameRules.ArcInterval(1, 1);
-        float arcMax = GameRules.ArcDamage(GameRules.MaxWeaponRank) * GameRules.ArcTargets(GameRules.MaxWeaponRank) / GameRules.ArcInterval(GameRules.MaxWeaponRank, 1);
-        float cryoStart = GameRules.CryoDamage(1) / GameRules.CryoInterval(1, 1);
-        float cryoMax = GameRules.CryoDamage(GameRules.MaxWeaponRank) * 1.4f / GameRules.CryoInterval(GameRules.MaxWeaponRank, 1);
-        float bladeStart = GameRules.OrbitDpsBudget(1);
-        float bladeMax = GameRules.OrbitDpsBudget(GameRules.MaxWeaponRank);
-        Check(GameRules.CryoDamage(1) == 35 && GameRules.CryoInterval(1, 1) < 1.5f && GameRules.CryoSlowDuration(GameRules.MaxWeaponRank, 1.1f) > GameRules.CryoSlowDuration(1, 1.1f) && GameRules.CryoEvolutionTickDamage(1) == 3 && GameRules.CryoEvolutionTickDamage(5) == 5 && GameRules.CryoEvolutionTickInterval == .25f && GameRules.CryoProjectileSpeed(1) >= 18f && GameRules.CryoPierce == 4 && GameRules.CryoProjectileLength(1) > 4f && GameRules.OrbitBlades(1) == 3 && GameRules.OrbitDamage(1) == 20 && GameRules.ScatterDamage(1) == 16 && GameRules.PulseDamage(1) == 18,
-            "Requested sniper-style cryo weapon damage, fire rate, projectile length, speed and penetration are applied");
-        Check(Enumerable.Range(2, 4).All(level => GameRules.ScatterDamage(level) - GameRules.ScatterDamage(level - 1) == 2), "Ember Scatter gains exactly two damage per rank");
-        Check(Enumerable.Range(0, 5).Select(GameRules.WeaponColor).Distinct().Count() == 5, "All five signature weapons use distinct colors");
-        Check(GameRules.MaxWeaponRank == 5 && pulseMax / pulseStart < 8.5f && scatterMax / scatterStart < 20f && arcMax / arcStart < 13f && cryoMax / cryoStart < 9f && bladeMax / bladeStart < 6f && GameRules.ArcDamage(1) * 1.25f >= 22 && GameRules.OrbitDamage(1) >= 20,
-            "All five signature weapon rank curves support the extended level cap");
-        Check(GameRules.MaxUpgradeRank == 7 && GameRules.Describe(5, new RunStats()).Description.Contains("+20%") && GameRules.Describe(6, new RunStats()).Description.Contains("+15%") && GameRules.Describe(7, new RunStats()).Description.Contains("+10%") && GameRules.Describe(8, new RunStats()).Description.Contains("+20%") && GameRules.Describe(10, new RunStats()).Description.Contains("+10%") && GameRules.Describe(12, new RunStats()).Description.Contains("1.00"),
-            "Upgrade cards describe the additive values");
-        var evolutionStats = new RunStats();
-        for (int i = 0; i < 5; i++) { evolutionStats.Weapons[i] = 1; evolutionStats.EvolvedWeapons[i] = true; }
-        evolutionStats.EvolvedWeapons[0] = false;
-        var evolutionOption = GameRules.WeaponChoices(evolutionStats).FirstOrDefault(option => option.IsEvolution && option.Id == 0);
-        Check(evolutionOption != null && evolutionOption.IsEvolution && evolutionOption.Description.Contains("三颗子弹"), "Any owned weapon rank exposes a one-time evolution option");
-        evolutionStats.EvolvedWeapons[0] = true;
-        Check(!GameRules.WeaponChoices(evolutionStats).Any(option => option.IsEvolution && option.Id == 0), "An evolved weapon cannot be offered for evolution again");
-        Check(GameRules.RollDamageImmunity(1f) && !GameRules.RollDamageImmunity(0f), "Damage immunity probability handles guaranteed and zero chance");
-        var overflowCrit = new RunStats { Crit = 1.10f, CritDamage = 2.40f, ResonanceOverflow = true };
-        Check(overflowCrit.RollDamage(100, out bool overflowIsCritical) == 260 && overflowIsCritical, "Starcore Resonance converts critical overflow at 2% bonus critical damage per excess 1%");
-        var cappedCrit = new RunStats { Crit = 1.10f, CritDamage = 2.40f };
-        Check(cappedCrit.RollDamage(100, out bool cappedIsCritical) == 240 && cappedIsCritical, "Critical overflow does nothing without Starcore Resonance");
-        Check(GameRules.OrbitHitIntervalEvolved < GameRules.OrbitHitInterval && GameRules.DescribeEvolution(0).Description.Contains("三颗子弹"), "Evolved pulse fires a three-way volley and evolved orbit hits faster");
-        CheckCardText("Stat draft");
-        yield return Capture("03-upgrades");
-        AuditEnglish("upgrades");
-        int healthBeforeExpansion = game.Stats.MaxHealth;
-        typeof(PlayerActor).GetField("health", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(game.Player, 55f);
-        typeof(GameBootstrap).GetProperty("Xp").SetValue(game, 0);
-        normalChoices.Clear(); normalChoices.Add(GameRules.Describe(14, game.Stats));
-        Invoke(game, "ChooseUpgrade", 0); yield return null;
-        Check(game.Stats.MaxHealth == healthBeforeExpansion + 20 && game.Stats.Ranks[14] == 1 && game.Player.Health == 95, "Selecting health expansion raises the cap and heals immediately");
-        Check(game.State == RunState.Playing && Time.timeScale == 1, "Upgrade choice resumes game");
-        typeof(GameBootstrap).GetProperty("Level").SetValue(game, 3); typeof(GameBootstrap).GetProperty("Xp").SetValue(game, 0);
-        int unlockedBeforeWeaponOffer = game.Stats.Weapons.Count(rank => rank > 0);
-        game.AddXp(game.XpNeeded); yield return null;
-        var weaponChoices = (List<UpgradeOption>)choiceField.GetValue(game);
-        cards = FindObjectsByType<Button>(FindObjectsSortMode.None).Where(b => b.name == "Upgrade card").ToArray();
-        Check(game.State == RunState.Upgrade && weaponChoices.Count == 3 && weaponChoices.All(option => option.Flow == UpgradeFlow.Weapon), "Every fourth level opens the separate weapon draft");
-        Check(weaponChoices.Any(option => option.Id >= 0 && game.Stats.Weapons[option.Id] == 0) && weaponChoices.All(option => !option.IsWeapon || game.Stats.Weapons[option.Id] == 0 || option.IsEvolution), "Weapon draft excludes weapon upgrades and allows new weapons or evolutions");
-        Check(cards.All(b => ((RectTransform)b.transform).sizeDelta.x > 246), "Weapon draft uses a wider card layout than stat upgrades");
-        CheckCardText("Weapon draft");
-        yield return Capture("03-weapons");
-        AuditEnglish("weapons");
-        var selectedWeaponOption = weaponChoices[0];
-        int selectedWeaponBefore = selectedWeaponOption.Id >= 0 ? game.Stats.Weapons[selectedWeaponOption.Id] : 0;
-        var selectedWeaponCard = cards.FirstOrDefault(card => card.GetComponentsInChildren<Text>().Any(text => text.name == "Choice title" && text.text.Contains(selectedWeaponOption.Title))) ?? cards[0];
-        selectedWeaponCard.onClick.Invoke(); yield return null;
-        bool selectedNewWeapon = selectedWeaponOption.Id >= 0 && selectedWeaponBefore == 0 && game.Stats.Weapons[selectedWeaponOption.Id] == 1;
-        bool selectedEvolution = selectedWeaponOption.Id >= 0 && selectedWeaponOption.IsEvolution && selectedWeaponBefore > 0 && game.Stats.EvolvedWeapons[selectedWeaponOption.Id] && game.Stats.Weapons[selectedWeaponOption.Id] == selectedWeaponBefore;
-        Check(game.State == RunState.Playing && (selectedNewWeapon || selectedEvolution), "Weapon selection unlocks a new weapon or evolves an owned weapon without changing its rank");
-        var originalWeapons = (int[])game.Stats.Weapons.Clone();
-        var originalEvolvedWeapons = (bool[])game.Stats.EvolvedWeapons.Clone();
-        var originalRanks = (int[])game.Stats.Ranks.Clone();
-        var levelProperty = typeof(GameBootstrap).GetProperty("Level");
-        var xpProperty = typeof(GameBootstrap).GetProperty("Xp");
-        int originalLevel = game.Level, originalXp = game.Xp;
-        for (int i = 0; i < 5; i++) { game.Stats.Weapons[i] = 1; game.Stats.EvolvedWeapons[i] = true; }
-        levelProperty.SetValue(game, 7); xpProperty.SetValue(game, 0);
-        game.AddXp(game.XpNeeded);
-        var postArmory = (List<UpgradeOption>)choiceField.GetValue(game);
-        Check(game.State == RunState.Upgrade && postArmory.Count > 0 && postArmory.All(option => option.Flow == UpgradeFlow.Normal && option.Id >= 5 && option.Id < 15),
-            "Weapon milestone becomes a normal stat draft when all weapons have evolved");
-        upgradePanelFromGame().SetActive(false);
-        typeof(GameBootstrap).GetProperty("State").SetValue(game, RunState.Playing);
-        Time.timeScale = 1f;
-        for (int i = 5; i < 15; i++) game.Stats.Ranks[i] = GameRules.MaxRank(i);
-        levelProperty.SetValue(game, 11); xpProperty.SetValue(game, 0);
-        game.AddXp(game.XpNeeded + GameRules.XpNeeded(12) + 5);
-        Check(game.Level == 13 && game.Xp == 5 && game.State == RunState.Playing && !upgradePanelFromGame().activeSelf && Time.timeScale == 1f,
-            "Capped upgrades allow queued levels to advance without pausing combat");
-        game.OpenChest();
-        Check(game.State == RunState.Playing && !upgradePanelFromGame().activeSelf, "Field supplies do not open an empty draft after all upgrades are capped");
-        Array.Copy(originalWeapons, game.Stats.Weapons, originalWeapons.Length);
-        Array.Copy(originalEvolvedWeapons, game.Stats.EvolvedWeapons, originalEvolvedWeapons.Length);
-        Array.Copy(originalRanks, game.Stats.Ranks, originalRanks.Length);
-        levelProperty.SetValue(game, originalLevel); xpProperty.SetValue(game, originalXp);
-        GameObject upgradePanelFromGame() => (GameObject)typeof(GameBootstrap).GetField("upgradePanel", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(game);
-        int health = game.Player.Health; game.Player.Dash(Vector2.up); game.Player.TakeDamage(20);
-        Check(game.Player.Health == health && !game.Player.DashReady, "Dash grants invulnerability and enters cooldown");
-        Check(Mathf.Approximately(game.Player.DashCooldownMax, 3.84f), "Low-mobility pilot (2) has a 20% longer dash cooldown");
-        Check(Mathf.Approximately(CharacterRoster.DashCooldownMultiplier(4), .85f) && Mathf.Approximately(CharacterRoster.DashCooldownMultiplier(3), 1f), "High-mobility pilots get a 15% shorter dash cooldown");
-        yield return new WaitForSeconds(.95f);
-        game.Player.TakeDamage(10);
-        Check(game.Player.Health < health, "Enemy damage reduces health outside invulnerability");
-        yield return new WaitForSeconds(.85f);
-        game.Stats.DamageImmunityChance = 1f; int healthBeforeImmuneHit = game.Player.Health; game.Player.TakeDamage(10);
-        Check(game.Player.Health == healthBeforeImmuneHit, "Guaranteed Phoenix immunity prevents damage");
-        game.Stats.DamageImmunityChance = 0;
-        Invoke(game, "Pause"); float elapsed = game.Elapsed; yield return new WaitForSecondsRealtime(.3f);
-        Check(game.State == RunState.Paused && game.Elapsed == elapsed, "Pause freezes game timer");
-        CheckResultLayout("Pause");
-        Invoke(game, "Resume");
-        Invoke(game, "SpawnChest"); yield return null;
-        var chest = FindFirstObjectByType<SupplyChest>();
-        game.Player.transform.position = chest.transform.position;
-        yield return null; yield return null;
-        Check(game.State == RunState.Upgrade, "Supply cache heals and offers a reward");
-        Invoke(game, "ChooseUpgrade", 0);
-        typeof(GameBootstrap).GetProperty("Level").SetValue(game, 20);
-        typeof(GameBootstrap).GetProperty("Xp").SetValue(game, 0);
-        for (int i = 0; i < 5; i++) game.Stats.Weapons[i] = 3;
-        game.Player.transform.position = new Vector2(-1, -1);
-        typeof(GameBootstrap).GetProperty("Elapsed").SetValue(game, 112f);
-        Invoke(game, "SpawnEnemy", EnemyKind.Brute, new Vector2(4, 2));
-        Invoke(game, "SpawnEnemy", EnemyKind.Spitter, new Vector2(-5, 2));
-        Invoke(game, "SpawnEnemy", EnemyKind.Runner, new Vector2(2, 4));
-        yield return new WaitForSeconds(1.5f);
-        game.Stats.EvolvedWeapons[(int)WeaponKind.Pulse] = true;
-        yield return Capture("02-combat");
-        AuditEnglish("combat-hud");
-        var hudFlags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var bannerNode = (RectTransform)typeof(GameBootstrap).GetField("bannerRoot", hudFlags).GetValue(game);
-        var hintNode = (Text)typeof(GameBootstrap).GetField("hintText", hudFlags).GetValue(game);
-        game.ShowBanner("SMOKE BANNER", GameRules.Cyan); yield return null;
-        Invoke(game, "OpenPilotSheet"); yield return null;
-        Check(game.State == RunState.CharacterSheet && Time.timeScale == 0, "C opens the pilot status sheet");
-        Check(!bannerNode.gameObject.activeSelf && !hintNode.enabled, "Pilot sheet hides the combat banner and control hint");
-        yield return Capture("06-pilot-sheet");
-        AuditEnglish("pilot-sheet");
-        Invoke(game, "ClosePilotSheet"); yield return null;
-        Check(game.State == RunState.Playing && Time.timeScale == 1, "Closing the pilot sheet resumes the run");
-        Check(bannerNode.gameObject.activeSelf, "Closing the pilot sheet restores a still-running banner");
-        typeof(GameBootstrap).GetField("bannerUntil", hudFlags).SetValue(game, 0f);
-        Invoke(game, "ShowBossWarning", 1);
-        yield return new WaitForSecondsRealtime(.3f);
-        yield return Capture("09-warning");
-        AuditEnglish("boss-warning");
-        yield return new WaitForSecondsRealtime(2.5f);
-        typeof(GameBootstrap).GetProperty("Elapsed").SetValue(game, 181f);
-        yield return new WaitForSeconds(1.4f);
-        Check(game.Boss != null && game.Boss.Kind == EnemyKind.Boss && game.Boss.BossStage == 1, "First timed boss spawns");
-        var bossPortrait = FindObjectsByType<Image>(FindObjectsSortMode.None).FirstOrDefault(i => i.name == "Boss portrait");
-        Check(bossPortrait != null && bossPortrait.sprite == game.GetSprite(GameRules.BossVisual(1)) && bossPortrait.transform.parent.gameObject.activeSelf, "Boss HUD shows the matching first-boss portrait during combat");
-        if (game.Boss != null)
-        {
-            Vector2 testMobPosition = (Vector2)game.Player.transform.position + Vector2.right * 3.5f;
-            Invoke(game, "SpawnEnemy", EnemyKind.Grunt, testMobPosition);
-            var stageOneMob = game.Nearby(testMobPosition, .05f).FirstOrDefault();
-            int stageOneMobHealth = stageOneMob != null ? stageOneMob.MaxHealth : 0;
-            if (stageOneMob != null)
-            {
-                var targetOrder = new List<EnemyActor> { stageOneMob };
-                Vector2 playerPosition = game.Player.transform.position;
-                Vector3 bossPosition = game.Boss.transform.position;
-                game.Boss.transform.position = playerPosition + Vector2.right * 6f;
-                PlayerActor.PrioritizeBossTarget(targetOrder, game.Boss, playerPosition, GameRules.AutoTargetRange);
-                bool nearbyBossFirst = targetOrder.Count > 0 && targetOrder[0] == game.Boss;
-                targetOrder.Clear(); targetOrder.Add(stageOneMob); targetOrder.Add(game.Boss);
-                game.Boss.transform.position = playerPosition + Vector2.right * (GameRules.AutoTargetRange + 1f);
-                PlayerActor.PrioritizeBossTarget(targetOrder, game.Boss, playerPosition, GameRules.AutoTargetRange);
-                Check(nearbyBossFirst && targetOrder[0] == stageOneMob, "Auto-target prioritizes a nearby boss and falls back to the nearest enemy when the boss is far");
-                game.Boss.transform.position = bossPosition;
-                typeof(EnemyActor).GetField("spawnDelay", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(stageOneMob, 15f);
-            }
-            game.Boss.Hit(game.Boss.MaxHealth / 2 + 20, false, Vector2.zero);
-            yield return new WaitForSeconds(.2f);
-            Check(game.Boss.PhaseTwo, "Boss enters second phase below half health");
-            yield return Capture("04-boss");
-        AuditEnglish("boss");
-            float damageBeforeReward = game.Stats.Damage; float hasteBeforeReward = game.Stats.Haste; float critBeforeReward = game.Stats.Crit; int maxHealthBeforeReward = game.Stats.MaxHealth;
-            int firstBossHealth = game.Boss.MaxHealth;
-            game.Boss.Hit(100000, true, Vector2.zero); yield return null;
-            Check(game.State == RunState.Playing && game.Boss == null && game.BossesDefeated == 1 && game.BossTransitionRemaining == 0, "Boss death waits for the core reward before stage transition");
-            Check(Mathf.Approximately(game.Stats.Damage, damageBeforeReward) && game.Stats.MaxHealth == maxHealthBeforeReward, "Boss power is selected, not granted automatically");
-            yield return new WaitForSecondsRealtime(1.35f);
-            Check(game.State == RunState.Upgrade && game.BossTransitionRemaining == 0, "Boss defeat opens a dedicated reward draft");
-            var bossChoices = (List<UpgradeOption>)choiceField.GetValue(game);
-            cards = FindObjectsByType<Button>(FindObjectsSortMode.None).Where(b => b.name == "Upgrade card").ToArray();
-            Check(bossChoices.Count == 3 && bossChoices.All(option => option.Flow == UpgradeFlow.Boss) && game.GetSprite(GameRules.BossVisual(1)) != null, "Boss draft presents three core rewards and boss art");
-            Check(bossChoices[0].Title == "超载核心" && bossChoices[1].Title == "凤凰协议" && bossChoices[2].Title == "星核共鸣" && cards.All(b => b.GetComponentsInChildren<Image>().FirstOrDefault(img => img.name == "Skill icon art")?.sprite != null), "Boss rewards display their unique icons and identities");
-            Check(cards.All(b => ((RectTransform)b.transform).sizeDelta.y > 310), "Boss draft has the largest reward-card layout");
-            CheckCardText("Boss core draft");
-            yield return Capture("04-boss-reward");
-        AuditEnglish("boss-reward");
-            Invoke(game, "ChooseUpgrade", 0); yield return null;
-            Check(Mathf.Approximately(game.Stats.Damage, damageBeforeReward * 1.30f) && Mathf.Approximately(game.Stats.Haste, hasteBeforeReward * 1.20f) && Mathf.Approximately(game.Stats.Crit, critBeforeReward + .20f) && game.Stats.MaxHealth == maxHealthBeforeReward && game.Player.Health == game.Player.MaxHealth, "Overload core multiplies final damage +30%, haste +20% and adds +20% critical chance");
-            Check(game.BossTransitionRemaining >= GameRules.StageTwoIntermission - 1 && game.BossesDefeated == 1, "Core selection begins a two-minute tier-two minion phase");
-            Check(game.ArenaStage == 2 && arenaFloor.sprite.texture == Resources.Load<Texture2D>("Art/Arena/arena-floor-stage2"), "Defeating the first boss switches to the stage-two arena art");
-            Check(stageOneMob != null && stageOneMob.MaxHealth == Mathf.RoundToInt(stageOneMobHealth * 1.10f), "Stage two increases surviving minion health by 10 percent");
-            Vector2 stageTwoProbe = testMobPosition + Vector2.right;
-            Invoke(game, "SpawnEnemy", EnemyKind.Grunt, stageTwoProbe);
-            var stageTwoMob = game.Nearby(stageTwoProbe, .05f).FirstOrDefault();
-            int stageTwoBaseHealth = Mathf.RoundToInt(22 * GameRules.EnemyTimeMultiplier(game.Elapsed) * GameRules.BossEnemyMultiplier(1) * GameRules.EnemyStageHealthMultiplier(1));
-            Check(stageTwoMob != null && stageTwoMob.MaxHealth == Mathf.RoundToInt(stageTwoBaseHealth * 1.10f), "Stage two minions spawn with 10 percent extra health");
-            typeof(GameBootstrap).GetField("bossTransitionTimer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(game, .18f);
-            float wait = 0;
-            while (game.Boss == null && wait < 7)
-            {
-                if (game.State == RunState.Upgrade) { Invoke(game, "ChooseUpgrade", 0); yield return null; }
-                else yield return new WaitForSecondsRealtime(.1f);
-                wait += .1f;
-            }
-            Check(game.Boss != null && game.Boss.BossStage == 2 && game.Boss.MaxHealth == 27000 && game.GetSprite(GameRules.BossVisual(2)) != null, "Redesigned mobile second boss has exactly 27000 health");
-            Check(bossPortrait.sprite == game.GetSprite(GameRules.BossVisual(2)), "Boss HUD portrait changes to the second boss");
-            int secondBossHealth = game.Boss != null ? game.Boss.MaxHealth : 0;
-            yield return new WaitForSecondsRealtime(1.85f);
-            if (game.Boss != null)
-            {
-                Vector3 beforeEchoJump = game.Boss.transform.position;
-                typeof(EnemyActor).GetField("echoTimer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(game.Boss, .04f);
-                yield return new WaitForSeconds(1.1f);
-                Check(Vector3.Distance(game.Boss.transform.position, beforeEchoJump) > 2f, "Echo Herald telegraphs and performs a distinct arena jump");
-            }
-            if (game.Boss != null) game.Boss.Hit(1000000, true, Vector2.zero);
-            yield return new WaitForSecondsRealtime(1.35f);
-            Check(game.State == RunState.Upgrade && game.BossesDefeated == 2, "Second boss opens its own reward draft");
-            var secondBossChoices = (List<UpgradeOption>)choiceField.GetValue(game);
-            Check(secondBossChoices.Count == 2 && secondBossChoices.All(option => option.RewardId != 0), "Second core draft cannot repeat the Overload core");
-            int phoenixHealthBefore = game.Stats.MaxHealth; float phoenixArmorBefore = game.Stats.Armor; float phoenixRegenBefore = game.Stats.Regeneration; float phoenixImmunityBefore = game.Stats.DamageImmunityChance;
-            Invoke(game, "ChooseUpgrade", 0); yield return null;
-            Check(game.Stats.MaxHealth == phoenixHealthBefore + 30 && Mathf.Approximately(game.Stats.Armor, phoenixArmorBefore + .10f) && Mathf.Approximately(game.Stats.Regeneration, phoenixRegenBefore + 2f) && Mathf.Approximately(game.Stats.DamageImmunityChance, phoenixImmunityBefore + .30f), "Phoenix protocol grants all four specified defensive effects");
-            Check(game.BossTransitionRemaining >= GameRules.StageThreeIntermission - 1, "Second core selection begins a two-and-a-half-minute tier-three minion phase");
-            Check(game.ArenaStage == 3 && arenaFloor.sprite.texture == Resources.Load<Texture2D>("Art/Arena/arena-floor-stage3"), "Defeating the second boss switches to the stage-three arena art");
-            Vector2 stageThreeProbe = testMobPosition + Vector2.up;
-            Invoke(game, "SpawnEnemy", EnemyKind.Grunt, stageThreeProbe);
-            var stageThreeMob = game.Nearby(stageThreeProbe, .05f).FirstOrDefault();
-            int stageThreeBaseHealth = Mathf.RoundToInt(22 * GameRules.EnemyTimeMultiplier(game.Elapsed) * GameRules.BossEnemyMultiplier(2) * GameRules.EnemyStageHealthMultiplier(2));
-            Check(stageThreeMob != null && stageThreeMob.MaxHealth == Mathf.RoundToInt(stageThreeBaseHealth * 1.30f), "Stage three minions spawn with 30 percent extra health");
-            typeof(GameBootstrap).GetField("bossTransitionTimer", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(game, .18f);
-            wait = 0;
-            while (game.Boss == null && wait < 7)
-            {
-                if (game.State == RunState.Upgrade) { Invoke(game, "ChooseUpgrade", 0); yield return null; }
-                else yield return new WaitForSecondsRealtime(.1f);
-                wait += .1f;
-            }
-            Check(game.Boss != null && game.Boss.BossStage == 3 && game.Boss.MaxHealth == 120000 && game.Boss.IsAnchored && game.GetSprite(GameRules.BossVisual(3)) != null, "Final boss has exactly 120000 health, is colossal, unique, and anchored");
-            Check(game.Boss != null && (game.Boss.transform.position - Vector3.zero).sqrMagnitude < .001f, "Final boss spawns at the center of the screen arena");
-            Check(bossPortrait.sprite == game.GetSprite(GameRules.BossVisual(3)), "Boss HUD portrait changes to the colossal final boss");
-            if (game.Boss != null)
-            {
-                Vector3 anchoredPosition = game.Boss.transform.position;
-                yield return new WaitForSeconds(.5f);
-                Check((game.Boss.transform.position - anchoredPosition).sqrMagnitude < .001f, "Final boss never moves from its arena position");
-            }
-            yield return new WaitForSecondsRealtime(2.35f);
-            if (game.Boss != null) game.Boss.Hit(1000000, true, Vector2.zero);
-            yield return null;
-            Check(game.Boss == null && game.BossesDefeated == 3, "Final boss dies without opening a core draft");
-            Check(GameObject.Find("Victory sequence") != null && !game.IsCombatActive,
-                "Final boss starts the victory sequence and stops combat");
-            float healthAtClear = game.Player.Health;
-            game.Player.TakeDamage(1000000);
-            Check(game.Player.Health == healthAtClear, "Player cannot take damage during the victory sequence");
-            yield return new WaitForSecondsRealtime(1.10f);
-            yield return Capture("05a-victory-sequence");
-            AuditEnglish("victory-sequence");
-            if (game.TouchControls)
-                ValidateSafeArea("Victory sequence", "Victory sequence title", "Victory sequence subtitle");
-            Check(game.State == RunState.Playing, "Final boss skips the core draft");
-            float victoryDeadline = Time.realtimeSinceStartup + 2f;
-            while (GameObject.Find("Victory sequence") != null && Time.realtimeSinceStartup < victoryDeadline) yield return null;
-            Check(GameObject.Find("Victory sequence") == null && game.BossesDefeated == 3 &&
-                game.State == RunState.Victory && Time.timeScale == 0, "Victory sequence finishes at the results screen");
-            Check(!game.HasClaimedBossCore(2), "Final boss no longer awards a third core");
-            var playAgain = GameObject.Find("Play again")?.GetComponent<Button>();
-            Check(playAgain != null && playAgain.IsInteractable(), "Victory results accept input after the fade");
-            CheckResultLayout("Victory");
-            yield return Capture("05-victory");
-        AuditEnglish("victory");
+            var boss = new GameObject("Boss HP check").AddComponent<EnemyActor>();
+            boss.Setup(EnemyKind.Boss, Vector2.zero, 1, stage, elapsed: 780f);
+            boss.RefreshMinionHealth(3, 1200f);
+            Check(boss.MaxHealth == expectedBossHp[stage - 1], "Fixed Boss HP at stage " + stage);
+            Destroy(boss.gameObject);
         }
-        Invoke(game, "RestartRun"); yield return new WaitForSecondsRealtime(.7f);
-        game = GameBootstrap.Game;
-        Check(game != null && game.State == RunState.Menu && game.Player == null, "Scene restart recreates menu cleanly");
-        Check(GameObject.Find("Launch intro") == null, "Scene restart does not replay the launch intro");
-        game.StartRun(); yield return new WaitForSeconds(.1f);
-        game.Player.TakeDamage(100000);
-        yield return new WaitForSecondsRealtime(.35f);
-        yield return Capture("08-death");
-        yield return new WaitForSecondsRealtime(.8f);
-        Check(game.State == RunState.Defeat, "Player death opens defeat screen");
-        CheckResultLayout("Defeat");
-        yield return Capture("07-defeat");
-        AuditEnglish("defeat");
-        Invoke(game, "PlayAgain"); yield return new WaitForSecondsRealtime(.7f);
-        Check(GameBootstrap.Game.State == RunState.Playing && GameBootstrap.Game.Player != null, "Play again starts a fresh run directly");
-        Check(exceptions.Count == 0, "No runtime exceptions");
+        var foe = new GameObject("Stage HP check").AddComponent<EnemyActor>();
+        foe.Setup(EnemyKind.Grunt, Vector2.zero, 1, minionStage: 2, elapsed: 239.99f);
+        Check(foe.MaxHealth == 229, "Minion starts with the completed-minute bonus");
+        typeof(EnemyActor).GetProperty(nameof(EnemyActor.ExactHealth), runFields).SetValue(foe, foe.MaxHealth * .5f);
+        foe.RefreshMinionHealth(2, 240f);
+        Check(foe.MaxHealth == 247 && Mathf.Approximately(foe.ExactHealth, 123.5f), "Minute boundary changes max HP and preserves health ratio");
+        foe.RefreshMinionHealth(3, 360f);
+        Check(foe.MaxHealth == 799 && Mathf.Approximately(foe.ExactHealth, 399.5f), "Existing minions adopt the new stage baseline");
+        foe.RefreshMinionHealth(3, 360f);
+        Check(foe.MaxHealth == 799 && Mathf.Approximately(foe.ExactHealth, 399.5f), "Repeating a health refresh does not stack bonuses");
+        Destroy(foe.gameObject);
+        Check(GameRules.MinionMaxHealth(EnemyKind.EchoWisp, 2, 240f) == 479 &&
+            GameRules.MinionMaxHealth(EnemyKind.PhaseLancer, 3, 360f) == 1997, "Elite minion HP at each target minute");
+        var choiceField = typeof(GameBootstrap).GetField("choices", BindingFlags.Instance | BindingFlags.NonPublic);
+        List<UpgradeOption> Draft() => (List<UpgradeOption>)choiceField.GetValue(game);
+        int selectedCount = 0;
+        for (int level = 2; level <= 36; level++)
+        {
+            game.AddXp(game.XpNeeded);
+            Check(game.Level == level && game.State == RunState.Upgrade, $"Level {level} grants an upgrade");
+            var draft = Draft();
+            if (level % 4 == 0)
+            {
+                Check(game.Stats.SignatureRank == 1 + level / 4 && draft.Count == 3 && draft.Select(o => o.Id).Distinct().Count() == 3 && draft.All(o => o.Id > 100 && o.Id <= 120 && !game.Stats.Affixes[o.Id - 100]), $"Rank {game.Stats.SignatureRank} auto-awarded with three unused affixes");
+                if (level == 12)
+                {
+                    Check(draft.Any(o => o.Id == 118), "Rank 4 guarantees Lin Che's exclusive affix");
+                    Invoke(game, "Reroll");
+                    Check(draft.Any(o => o.Id == 118), "Reroll at level 12 preserves the exclusive offer");
+                    yield return Capture("04-affixes");
+                }
+                selectedCount++;
+            }
+            else Check(draft.All(o => o.Id >= 5 && o.Id <= 14 && o.Id != 11), $"Level {level} offers only stat modules");
+            Invoke(game, "ChooseUpgrade", level == 12 ? draft.FindIndex(o => o.Id == 118) : 0);
+        }
+        Check(game.Stats.Affixes.Count(picked => picked) == selectedCount, "Each special upgrade is selected at most once");
+        for (int id = 5; id < 15; id++) game.Stats.Ranks[id] = GameRules.MaxRank(id);
+        game.Stats.Ranks[5] = 9;
+        var reactor = GameRules.Choices(game.Stats);
+        var reactorStats = new RunStats();
+        int[] expectedReactorGains = { 10, 13, 15, 18, 20, 23, 28, 28, 28, 28 };
+        Check(Enumerable.Range(0, 10).All(rank => reactorStats.ReactorAttackGain(rank) == expectedReactorGains[rank]),
+            "Reactor Boost rounds each of the ten base gains to whole attack points");
+        reactorStats.PassiveDamageMultiplier = 1.15f;
+        reactorStats.CoreDamageMultiplier = 1.3f;
+        for (int rank = 0; rank < 10; rank++)
+        {
+            float before = reactorStats.AttackPower;
+            int gain = reactorStats.ReactorAttackGain(rank);
+            reactorStats.Ranks[5]++;
+            Check(Mathf.Abs(reactorStats.AttackPower - before - gain) < .001f, "Reactor gain stays integral with stacked multipliers at rank " + (rank + 1));
+        }
+        int attackGain = game.Stats.ReactorAttackGain(9);
+        Check(reactor.Count == 1 && reactor[0].Id == 5 && reactor[0].Description == $"强化 · 10/10\n攻击力提升 {attackGain:0.##}",
+            "Reactor Boost offers rank 10 and shows the flat ATK gain");
+        game.Stats.Ranks[5] = 8;
+        Invoke(game, "SetUpgradeChoices", false);
+        Invoke(game, "ChooseUpgrade", Draft().FindIndex(o => o.Id == 5));
+        float attackBefore = game.Stats.AttackPower;
+        game.OpenChest();
+        if (game.State == RunState.Upgrade) Invoke(game, "ChooseUpgrade", Draft().FindIndex(o => o.Id == 5));
+        Check(game.Stats.Ranks[5] == 10 && Mathf.Abs(game.Stats.AttackPower - attackBefore - attackGain) < .001f,
+            "Selecting Reactor Boost rank 10 applies the displayed ATK gain");
+        Check(GameRules.Choices(game.Stats).Count == 0, "Reactor Boost does not appear again at rank 10");
+        Invoke(game, "OpenPilotSheet");
+        var statTab = GameObject.Find("Stat upgrade tab").GetComponent<Button>();
+        var specialTab = GameObject.Find("Special upgrade tab").GetComponent<Button>();
+        var statPage = GameObject.Find("Stat upgrade page");
+        Check(statPage != null && statTab.transform.position.x < specialTab.transform.position.x,
+            "Pilot sheet opens on the left stat upgrade tab");
+        var ownedStats = statPage.GetComponentsInChildren<Button>();
+        var reactorTile = ownedStats.Single(b => b.name == "Owned stat 5");
+        Check(ownedStats.Length == 9 && reactorTile.GetComponentsInChildren<Text>().Any(t => t.text == "×10"),
+            "Level-up and field supply selections share one reactor tile and rank");
+        reactorTile.onClick.Invoke();
+        yield return null;
+        int reactorTotal = Enumerable.Range(0, 10).Sum(game.Stats.ReactorAttackGain);
+        Check(statPage.GetComponentsInChildren<Text>().Any(t => t.text == Localization.Translate($"攻击力提升 {reactorTotal:0.##}")),
+            "Reactor detail includes the cumulative gain from all ten ranks");
+        yield return Capture("09-stat-upgrades");
+        specialTab.onClick.Invoke();
+        Check(!statPage.activeSelf && GameObject.Find("Special upgrade page") != null, "Right tab displays special upgrades");
+        Invoke(game, "ClosePilotSheet");
+        for (int level = 37; level <= 40; level++) game.AddXp(game.XpNeeded);
+        Check(game.Level == 40 && game.Stats.SignatureRank == 10 && game.State == RunState.Playing, "No empty upgrade and no rank above ten");
+        Invoke(game, "SpawnBoss");
+        yield return new WaitUntil(() => game.Boss != null && game.Boss.CanReceiveHits);
+        Check(game.Boss.BossStage == 1 && game.Boss.MaxHealth == 6000, "Boss one fixed max health");
+        game.Boss.Hit(game.Boss.MaxHealth, false, Vector2.zero);
+        yield return new WaitForSecondsRealtime(1.7f);
+        Check(game.State == RunState.Upgrade && Draft().Count == 2 && Draft().All(o => o.Flow == UpgradeFlow.Branch), "Boss one offers two branches");
+        yield return Capture("05-branches");
+        Invoke(game, "Reroll");
+        Check(Draft().All(o => o.Flow == UpgradeFlow.Branch), "Boss branch draft cannot be rerolled");
+        Invoke(game, "ChooseUpgrade", 0);
+        Check(game.Stats.Branch == 0 && !game.Stats.FinalForm && game.ArenaStage == 2, "Branch locks and stage two starts");
+        Invoke(game, "SpawnBoss");
+        yield return new WaitUntil(() => game.Boss != null && game.Boss.CanReceiveHits);
+        Check(game.Boss.BossStage == 2 && game.Boss.MaxHealth == 80000, "Boss two fixed max health");
+        game.Boss.Hit(game.Boss.MaxHealth, false, Vector2.zero);
+        yield return new WaitForSecondsRealtime(1.7f);
+        Check(game.State == RunState.Upgrade && Draft().Count == 3 && Draft().All(o => o.Flow == UpgradeFlow.Boss), "Boss two offers three cores");
+        yield return Capture("06-cores");
+        Invoke(game, "ChooseUpgrade", 0);
+        Check(game.Stats.FinalForm && game.Stats.Branch == 0 && game.ArenaStage == 3 && game.Stats.CoreDamageMultiplier == 1.30f, "Core selection grants final form and advances stage");
+        Invoke(game, "SpawnBoss");
+        yield return new WaitUntil(() => game.Boss != null && game.Boss.CanReceiveHits);
+        Check(game.Boss.BossStage == 3 && game.Boss.MaxHealth == 320000 && game.Boss.IsAnchored, "Final boss has fixed max health and stays anchored");
+        game.Boss.Hit(game.Boss.MaxHealth, false, Vector2.zero);
+        yield return new WaitForSecondsRealtime(4.5f);
+        Check(game.State == RunState.Victory || GameObject.Find("Victory sequence") != null, "Defeating the third boss launches victory without another draft");
+        yield return Capture("07-victory");
+
+        GameSettings.AutoPause = false;
+        float[] expected = { 1.30f, .6656f, 1.16f, 1.52f, 2.24f };
+        foreach (var profile in CharacterRoster.All)
+        {
+            if (game.Player != null) Destroy(game.Player.gameObject);
+            foreach (var enemy in game.CombatEnemies) if (enemy != null) Destroy(enemy.gameObject);
+            foreach (var projectile in FindObjectsByType<Projectile>(FindObjectsSortMode.None)) Destroy(projectile.gameObject);
+            foreach (var pickup in FindObjectsByType<XpPickup>(FindObjectsSortMode.None)) Destroy(pickup.gameObject);
+            yield return null;
+            game.StartRun(profile.Id);
+            int weapon = game.Stats.SignatureWeapon;
+            if (weapon == 1 || weapon == 2)
+            {
+                float expectedCooldown = weapon == 1 ? 6f : 7f;
+                Check(game.Player.SkillCooldownMax == expectedCooldown, $"{profile.Name}: base cooldown is {expectedCooldown:0} s");
+                game.Stats.Affixes[SignatureRules.Quick] = true;
+                Check(Mathf.Abs(game.Player.SkillCooldownMax - expectedCooldown * .8f) < .001f, $"{profile.Name}: cooldown affix uses the new base");
+                game.Stats.Affixes[SignatureRules.Quick] = false;
+            }
+            game.Stats.SignatureRank = 10;
+            game.Stats.Branch = 1;
+            game.Stats.FinalForm = true;
+            game.Stats.Crit = 0;
+            Check(Mathf.Abs(game.Stats.EvaluateDamage(SignatureRules.Coefficient(weapon, 10), out bool crit) - expected[weapon] * game.Stats.AttackPower) < .001f && !crit, $"{profile.Name}: tenth-rank coefficient uses the pilot’s attack power");
+            if (weapon == 2)
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                var angles = (float[])typeof(PlayerActor).GetField("orbitRotations", flags).GetValue(game.Player);
+                var orbitStep = typeof(PlayerActor).GetMethod("Orbit", flags);
+                float dt = .1f;
+                float baseStep = SignatureRules.OrbitSpeed(10) * game.Stats.Haste * game.Stats.BladeSpeedMultiplier * dt;
+                foreach (int branch in new[] { 0, 1 })
+                {
+                    game.Stats.Branch = branch;
+                    var previous = (float[])angles.Clone();
+                    orbitStep.Invoke(game.Player, new object[] { dt });
+                    var ratios = branch == 0 ? new[] { 1f, .64f, .56f } : new[] { 1.3f };
+                    for (int ring = 0; ring < ratios.Length; ring++)
+                        Check(Mathf.Abs(Mathf.DeltaAngle(previous[ring], angles[ring]) - baseStep * ratios[ring]) < .001f,
+                            $"Orbit branch {branch}, ring {ring + 1} spins at {ratios[ring]:0.##}x base speed");
+                }
+            }
+            var standard = SignatureRules.Draft(game.Stats, 4, null);
+            Check((weapon != 2 && weapon != 3) || standard.All(o => o.Id != 106), $"{profile.Name}: filters inapplicable bounce affix");
+            Invoke(game, "SpawnEnemy", EnemyKind.NullMaw, new Vector2(2.5f, .28f));
+            Invoke(game, "SpawnEnemy", EnemyKind.RiftBrute, new Vector2(3.3f, -1.7f));
+            Invoke(game, "SpawnEnemy", EnemyKind.SiegeOrb, new Vector2(-2.1f, 1f));
+            var target = game.CombatEnemies[0];
+            yield return new WaitUntil(() => target != null && target.CanReceiveHits);
+            if (weapon == 0) ValidatePulseRoutes(game, target);
+            float cryoTargetHP = target.ExactHealth;
+            Projectile inside = null, outside = null, friendly = null;
+            Vector2 castOrigin = game.Player.transform.position;
+            if (weapon == 4)
+            {
+                var nearest = game.CombatEnemies.Where(e => e != null && e.CanReceiveHits)
+                    .OrderBy(e => ((Vector2)e.transform.position - castOrigin).sqrMagnitude).First();
+                Vector2 towardEnemy = ((Vector2)nearest.transform.position - castOrigin).normalized;
+                Vector2 insidePoint = castOrigin - towardEnemy * 3.4f;
+                Vector2 beyondEdge = CombatInk.OctagonNormals[0] * 3.85f;
+                inside = Projectile.Create(insidePoint, Vector2.right, 0, 1, 1, 2, Color.white, false, true, .1f);
+                outside = Projectile.Create(castOrigin + beyondEdge, Vector2.right, 0, 1, 1, 2, Color.white, false, true, .1f);
+                friendly = Projectile.Create(insidePoint, Vector2.right, 0, 1, 1, 2, Color.white, false, false, .1f);
+            }
+            if (weapon == 3)
+            {
+                // Fixed target with plenty of HP lets both overloads and every source resolve.
+                Invoke(game, "SpawnBoss");
+                yield return new WaitUntil(() => game.Boss != null && game.Boss.CanReceiveHits);
+                game.Boss.transform.position = castOrigin + Vector2.right * 5f;
+                target.transform.position = game.Boss.transform.position + Vector3.right * .7f;
+                PrepareArcTarget(target);
+                foreach (var extra in game.CombatEnemies.ToArray())
+                {
+                    if (extra == null || extra == target || extra == game.Boss) continue;
+                    extra.transform.position = castOrigin + Vector2.up * 6.5f;
+                    PrepareArcTarget(extra);
+                }
+                var candidates = new EnemyActor[9];
+                // Spawn farthest first so selection is tested independently of spawn order.
+                for (int i = candidates.Length - 1; i >= 0; i--)
+                {
+                    Invoke(game, "SpawnEnemy", EnemyKind.Grunt, castOrigin - Vector2.right * (.8f + .3f * i));
+                    candidates[i] = game.CombatEnemies[game.CombatEnemies.Count - 1];
+                    PrepareArcTarget(candidates[i]);
+                }
+                var hitFlash = typeof(EnemyActor).GetField("hitFlashUntil", BindingFlags.Instance | BindingFlags.NonPublic);
+                var timer = typeof(PlayerActor).GetField("attackTimer", BindingFlags.Instance | BindingFlags.NonPublic);
+                timer.SetValue(game.Player, 3f);
+                var hostile = Projectile.Create(castOrigin + Vector2.up * 3f, Vector2.right, 0, 1, 1, 3, Color.white, false, true, .1f);
+                float before = game.Boss.ExactHealth;
+                float pressedAt = Time.time;
+                Check(game.Player.TryCastSkill(), "Su Yue starts charging with a live boss in view");
+                Check(game.Player.SkillCharging && !game.Player.SkillActive && !game.Player.TryCastSkill(), "Bipolar Lead charges once per press");
+                yield return new WaitForSeconds(.5f);
+                Check(game.Boss.ExactHealth == before && hostile.gameObject.activeSelf && game.Player.SkillCharging,
+                    "Bipolar Lead deals no skill damage and leaves hostile shots during windup");
+                yield return new WaitUntil(() => !game.Player.SkillCharging || Time.time - pressedAt >= 1.4f);
+                Check(game.Player.SkillActive && Time.time - pressedAt >= 1f && !hostile.gameObject.activeSelf,
+                    "Bipolar Lead strikes, clears shots and starts the buff after one second");
+                bool HitByCast(EnemyActor foe) => (float)hitFlash.GetValue(foe) >= pressedAt + 1f;
+                string hitPattern = string.Concat(candidates.Select(foe => HitByCast(foe) ? "1" : "0"));
+                Check(hitPattern == "111111100" && !HitByCast(target) && game.Boss.ExactHealth < before,
+                    $"Bipolar Lead hits eight targets, prioritizing a visible boss and the nearest enemies (near-to-far hits {hitPattern})");
+                Check(target.Shocked && target.Immobilized && !target.Frozen && !game.Boss.Shocked,
+                    "Local Overload applies electrical control to nearby lesser targets");
+                float expectedBipolar = game.Stats.EvaluateDamage(3f, out bool _) +
+                    2f * game.Stats.EvaluateDamage(SignatureRules.Coefficient(3, 10) * game.Stats.LightningDamage * 5f, out bool _);
+                Check(Mathf.Abs(before - game.Boss.ExactHealth - expectedBipolar) < .01f,
+                    $"Su Yue final overload package matches current attack power (actual {before - game.Boss.ExactHealth:0.00})");
+            }
+            else if (game.TouchControls && weapon != 4)
+            {
+                var button = GameObject.Find("Skill touch button")?.GetComponent<MobileActionButton>();
+                Check(button != null, $"{profile.Name}: touch skill hit target available");
+                if (button != null) button.OnPointerDown(new PointerEventData(EventSystem.current));
+                yield return null;
+            }
+            else Check(game.Player.TryCastSkill(), $"{profile.Name}: skill casts through normal entry point");
+            if (weapon == 4)
+            {
+                Check(Mathf.Abs(cryoTargetHP - target.ExactHealth - game.Stats.AttackPower * 2f) < .01f,
+                    "Zero Lock hits on cast for 200% of attack");
+                var seal = GameObject.Find("Glacial seal")?.GetComponent<SpriteRenderer>();
+                Check(seal != null && seal.sprite != null && (Vector2)seal.transform.position == castOrigin && seal.color.a < .5f,
+                    "Zero Lock has a translucent centered snowflake");
+                Check(inside != null && !inside.gameObject.activeSelf, "Zero Lock immediately clears an enemy shot on the far side of the player-centered field");
+                var centerField = typeof(PlayerActor).GetField("fieldCenter", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(centerField != null && (Vector2)centerField.GetValue(game.Player) == castOrigin,
+                    "Zero Lock is centered at the player's cast position with enemies present");
+                Check(outside != null && outside.gameObject.activeSelf, "Zero Lock keeps a projectile inside the bounding circle but outside the octagon");
+                Check(friendly != null && friendly.gameObject.activeSelf, "Zero Lock keeps friendly projectiles inside the field");
+            }
+            yield return null;
+            Check(!game.Player.SkillReady && game.Player.SkillCooldown <= game.Player.SkillCooldownMax && game.Player.SkillCooldown > 0, $"{profile.Name}: cooldown begins");
+            Check(!game.Player.TryCastSkill(), $"{profile.Name}: second press cannot bypass cooldown");
+            if (weapon == 0)
+            {
+                var skillHud = GameObject.Find("Signature telemetry");
+                var hudTexts = skillHud == null ? Array.Empty<Text>() : skillHud.GetComponentsInChildren<Text>();
+                var skillCharge = skillHud == null ? null : skillHud.GetComponentsInChildren<Image>().FirstOrDefault(i => i.name == "Skill charge");
+                Check(hudTexts.Length == 2 && hudTexts.Any(t => t.text.Contains(Localization.Translate(SignatureRules.Skills[weapon]))) &&
+                    skillCharge != null && skillCharge.type == Image.Type.Filled && skillCharge.fillMethod == Image.FillMethod.Horizontal,
+                    "Right HUD contains only the skill caption, state and cooldown bar");
+                int hp = game.Player.Health;
+                game.Player.TakeDamage(25);
+                Check(game.Player.Health == hp, "Weakpoint Scan grants immunity");
+                game.Stats.DamageBonus = .20f;
+                Invoke(game, "OpenPilotSheet");
+                var sheet = GameObject.Find("Pilot sheet");
+                var texts = sheet == null ? Array.Empty<Text>() : sheet.GetComponentsInChildren<Text>();
+                Check(texts.Any(t => t.text == (GameSettings.Language == 1 ? "ATK" : "攻击力")) && texts.Any(t => t.text == "90"),
+                    "In-run pilot sheet shows flat attack with the damage bonus and active skill");
+                Check(sheet.GetComponentsInChildren<Button>().All(b => !b.name.StartsWith("Owned stat ")), "Fresh run has an empty stat upgrade list");
+                GameObject.Find("Special upgrade tab").GetComponent<Button>().onClick.Invoke();
+                Check(sheet.GetComponentsInChildren<Button>().All(b => !b.name.StartsWith("Owned affix ")),
+                    "Fresh pilot sheet has no owned affix buttons");
+                Invoke(game, "ClosePilotSheet");
+                yield return null;
+                int[] samples = { SignatureRules.Lifeline, SignatureRules.Bounce, SignatureRules.Crossfire,
+                    SignatureRules.Beacon, SignatureRules.Gravity, SignatureRules.Quick, SignatureRules.Screen };
+                var retiredOnly = new RunStats { SignatureWeapon = 0 };
+                for (int id = 1; id < retiredOnly.Affixes.Length; id++) retiredOnly.Affixes[id] = id != 4;
+                Check(SignatureRules.Draft(retiredOnly, 36, null).Count == 0, "Retired affix excluded even when the draft pool is exhausted");
+                game.Stats.Affixes[4] = true;
+                foreach (int id in samples) game.Stats.Affixes[id] = true;
+                Invoke(game, "OpenPilotSheet");
+                sheet = GameObject.Find("Pilot sheet");
+                GameObject.Find("Special upgrade tab").GetComponent<Button>().onClick.Invoke();
+                var tiles = sheet.GetComponentsInChildren<Button>().Where(b => b.name.StartsWith("Owned affix ")).ToArray();
+                Check(tiles.Length == samples.Length && tiles.All(b => b.GetComponentsInChildren<Image>().Any(i => i.name == "Affix icon" && i.sprite != null)),
+                    "Pilot sheet lists one icon per selected special upgrade");
+                foreach (int id in new[] { SignatureRules.Screen, SignatureRules.Gravity })
+                {
+                    var option = SignatureRules.Affix(id);
+                    var tile = tiles.FirstOrDefault(b => b.name == "Owned affix " + id);
+                    if (tile != null) tile.onClick.Invoke();
+                    yield return null;
+                    Check(tile != null && sheet.GetComponentsInChildren<Text>().Any(t => t.text == Localization.Translate(option.Description)) &&
+                        tiles.Count(b => b.GetComponentsInChildren<Image>().Any(i => i.name == "Selected affix" && i.enabled)) == 1,
+                        "Selecting " + option.Title + " shows its full effect and highlights only its icon");
+                }
+                yield return Capture("09-owned-affixes");
+                Invoke(game, "ClosePilotSheet");
+                game.Stats.Affixes[4] = false;
+                foreach (int id in samples) game.Stats.Affixes[id] = false;
+                game.Stats.DamageBonus = 0;
+            }
+            if (weapon == 1) yield return new WaitForSeconds(.09f);
+            if (weapon == 2) yield return new WaitForSeconds(.21f);
+            Check(CombatVfx.ParticleCount > 0, $"{profile.Name}: normal skill cast creates batched effects");
+            yield return Capture("08-skill-" + weapon);
+            if (weapon == 1)
+            {
+                yield return new WaitForSeconds(.17f);
+                Check(Mathf.Abs(((Vector2)game.Player.transform.position).magnitude - 2.5f) < .04f, "Ember recoil moves 2.5 m in open ground");
+                ValidateEmberFireLaneBounce(game);
+            }
+            if (weapon == 4)
+            {
+                Check(game.CombatEnemies.Any(e => e != null && e.Frozen && e.GetComponentsInChildren<SpriteRenderer>().Any(r => r.name == "Frozen crystal shell" && r.enabled && r.sprite != null)),
+                    "Cryo field shows ice shards on a frozen lesser enemy");
+                game.Stats.Affixes[SignatureRules.Lifeline] = true;
+                game.Player.TakeDamage(10000);
+                Check(game.Player.Health == Mathf.CeilToInt(game.Player.MaxHealth * .3f) && game.Player.Invincible, "Lifeline restores 30% HP after one lethal hit");
+
+                yield return ValidateAutoTargeting(game);
+            }
+        }
+        CombatInk.ResetRun();
+        CombatVfx.ResetRun();
+        Vector2 stressPoint = game.Player.transform.position;
+        for (int i = 0; i < 256; i++) CombatVfx.Bloom(stressPoint, GameRules.Cyan, 3f, .25f, 20, false);
+        int saturated = CombatVfx.ParticleCount;
+        CombatVfx.Cast(4, stressPoint, Vector2.right, GameRules.Cyan);
+        Check(saturated > 0 && CombatVfx.ParticleCount > saturated && CombatVfx.ParticleCount <= CombatVfx.ParticleLimit,
+            "Decorative particle budget preserves slots for skill cues under heavy load");
+        yield return null;
+        CombatVfx.ResetRun();
+        Check(CombatVfx.ParticleCount == 0, "Run reset clears pending combat effects");
         Finish();
     }
+    private void ValidatePulseRoutes(GameBootstrap game, EnemyActor target)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(Projectile);
+        var shotField = type.GetField("shot", flags);
+        var velocity = type.GetField("velocity", flags);
+        var timer = typeof(PlayerActor).GetField("attackTimer", flags);
+        var fire = typeof(PlayerActor).GetMethod("UpdateSignatureWeapon", flags);
+        var player = game.Player;
+        Projectile[] Volley(int branch, bool final)
+        {
+            Projectile.ClearTestProjectiles();
+            game.Stats.Branch = branch;
+            game.Stats.FinalForm = final;
+            timer.SetValue(player, 0f);
+            fire.Invoke(player, new object[] { .01f });
+            return FindObjectsByType<Projectile>(FindObjectsSortMode.None);
+        }
+        for (int stage = 0; stage < 2; stage++)
+        {
+            var bolts = Volley(1, stage == 1);
+            Check(bolts.Length == 2 && bolts.Select(p => (Vector2)velocity.GetValue(p)).Distinct().Count() == 1 && bolts.Select(p => p.transform.position).Distinct().Count() == bolts.Length,
+                "Cross Sweep starts with a parallel pair at stage " + stage);
+            fire.Invoke(player, new object[] { .04f });
+            Check(FindObjectsByType<Projectile>(FindObjectsSortMode.None).Length == 2, "Cross Sweep separates the pairs in time");
+            fire.Invoke(player, new object[] { .065f });
+            var second = FindObjectsByType<Projectile>(FindObjectsSortMode.None).Except(bolts).ToArray();
+            Check(second.Length == stage * 2 && second.All(p => (Vector2)velocity.GetValue(p) == (Vector2)velocity.GetValue(bolts[0])) && second.Select(p => p.transform.position).Distinct().Count() == second.Length,
+                "Cross Sweep sends a second parallel pair along the original aim only at final form");
+        }
+        var mains = Volley(0, true);
+        Check(mains.Length == 3, "Split Shot fires three main projectiles");
+        Check(mains.All(p => Vector2.Distance(p.transform.localScale, new Vector2(.27048f, .6108984f)) < .0001f), "Pulse mains render at 120% width and length");
+        var parent = (SignatureShot)shotField.GetValue(mains[0]);
+        for (int i = 0; i < 4; ++i) player.OnShotHit(ref parent, target, Vector2.right);
+        var fragments = FindObjectsByType<Projectile>(FindObjectsSortMode.None).Where(p => ((SignatureShot)shotField.GetValue(p)).Secondary).ToArray();
+        Check(fragments.All(p => Vector2.Distance(p.transform.localScale, new Vector2(.161f, .2737f)) < .0001f), "Split fragments retain their original dimensions");
+        Check(fragments.Length == 15 && parent.SplitBurstsLeft == 0 && ((SignatureShot)shotField.GetValue(mains[1])).SplitBurstsLeft == 3,
+            "Each main projectile has three independent five-fragment bursts");
+        Check(fragments.All(p => { var shot = (SignatureShot)shotField.GetValue(p); return shot.SplitBurstsLeft == 0 && Mathf.Abs(shot.Coefficient - .20f * SignatureRules.Coefficient(0, 10)) < .0001f && (int)type.GetField("remaining", flags).GetValue(p) > 1; }),
+            "Fragments use 20% base power, pierce, and cannot split recursively");
+        Projectile.ClearTestProjectiles();
+        game.Stats.Branch = 1;
+        game.Stats.FinalForm = true;
+    }
+    private static void PrepareArcTarget(EnemyActor target)
+    {
+        // Keep the arc test positions fixed for the one-second charge.
+        target.enabled = false;
+        const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(EnemyActor).GetField("spawnDelay", fields).SetValue(target, 0f);
+        typeof(EnemyActor).GetProperty(nameof(EnemyActor.ExactHealth), fields).SetValue(target, 100000f);
+    }
+
+    private void ValidateEmberFireLaneBounce(GameBootstrap game)
+    {
+        const BindingFlags instanceFields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var player = game.Player;
+        var scatter = typeof(PlayerActor).GetMethod("Scatter", instanceFields);
+        var step = typeof(Projectile).GetMethod("Update", instanceFields);
+        var shotField = typeof(Projectile).GetField("shot", instanceFields);
+        var velocityField = typeof(Projectile).GetField("velocity", instanceFields);
+        var fires = (IList)typeof(PlayerActor).GetField("fires", instanceFields).GetValue(player);
+        object ReadLane(int id) => fires.Cast<object>().First(lane => (int)lane.GetType().GetField("Id").GetValue(lane) == id);
+        Vector2 ReadPoint(object lane, string field) => (Vector2)lane.GetType().GetField(field).GetValue(lane);
+        Vector2 ReadRibbonEnd(object lane)
+        {
+            var ink = (CombatInk)lane.GetType().GetField("Ink").GetValue(lane);
+            var core = (LineRenderer)typeof(CombatInk).GetField("core", instanceFields).GetValue(ink);
+            return ink.transform.TransformPoint(core.GetPosition(1));
+        }
+        bool Close(Vector2 a, Vector2 b) => (a - b).sqrMagnitude < .0001f;
+
+        Vector3 savedPosition = player.transform.position;
+        int savedRank = game.Stats.SignatureRank;
+        bool savedBounce = game.Stats.Affixes[SignatureRules.Bounce];
+        game.Stats.SignatureRank = 1; // Three pellets include one along the central heading.
+        game.Stats.Affixes[SignatureRules.Bounce] = true;
+        player.transform.position = new Vector2(3f, 4f);
+        Vector2 heading = new Vector2(1f, 1f).normalized;
+        const int testRound = 100000;
+        scatter.Invoke(player, new object[] { heading, false, testRound });
+        var shots = FindObjectsByType<Projectile>(FindObjectsSortMode.None)
+            .Where(projectile => ((SignatureShot)shotField.GetValue(projectile)).Round == testRound).ToArray();
+        var pellet = shots.First(projectile => Close(((Vector2)velocityField.GetValue(projectile)).normalized, heading));
+        try
+        {
+            Vector2 muzzle = pellet.transform.position;
+            int outgoingId = ((SignatureShot)shotField.GetValue(pellet)).FireLaneId;
+            int reflectedId = outgoingId;
+            for (int i = 0; i < 500 && pellet.isActiveAndEnabled && reflectedId == outgoingId; ++i)
+            {
+                step.Invoke(pellet, null);
+                reflectedId = ((SignatureShot)shotField.GetValue(pellet)).FireLaneId;
+            }
+            Vector2 bouncePoint = pellet.transform.position;
+            Check(reflectedId != outgoingId && Mathf.Abs(bouncePoint.y - GameRules.HalfHeight) < .01f,
+                "Ember fire creates a separate ribbon when a pellet bounces");
+            if (reflectedId == outgoingId) return;
+
+            for (int i = 0; i < 500 && pellet.isActiveAndEnabled; ++i) step.Invoke(pellet, null);
+            Vector2 stop = pellet.transform.position;
+            var outbound = ReadLane(outgoingId);
+            var reflected = ReadLane(reflectedId);
+            Check(Close(ReadPoint(outbound, "StartPoint"), muzzle) && Close(ReadPoint(outbound, "EndPoint"), bouncePoint) && Close(ReadRibbonEnd(outbound), bouncePoint),
+                "Ember's outgoing damage and ribbon stay fixed after reflection");
+            float remainingFire = 8f - Vector2.Distance(muzzle, bouncePoint);
+            Vector2 lastFlame = bouncePoint + (stop - bouncePoint).normalized * remainingFire;
+            Check(remainingFire > 0f && Close(ReadPoint(reflected, "StartPoint"), bouncePoint) && Close(ReadPoint(reflected, "EndPoint"), lastFlame) && Close(ReadRibbonEnd(reflected), lastFlame),
+                "Reflected Ember fire stops after eight cumulative units of flight");
+            Check(Mathf.Approximately((float)reflected.GetType().GetField("Radius").GetValue(reflected), 1.6f),
+                "Final Ember fire uses a 1.6-unit damage radius");
+            Check(!pellet.isActiveAndEnabled && Mathf.Abs(Vector2.Distance(muzzle, bouncePoint) + Vector2.Distance(bouncePoint, stop) - 14f) < .01f,
+                "Evolved Ember expires at a total flight distance of 14 units including reflection");
+        }
+        finally
+        {
+            player.transform.position = savedPosition;
+            game.Stats.SignatureRank = savedRank;
+            game.Stats.Affixes[SignatureRules.Bounce] = savedBounce;
+            foreach (var projectile in shots) if (projectile.gameObject.activeSelf) Destroy(projectile.gameObject);
+        }
+    }
+
     private IEnumerator ValidateMobileUi(GameBootstrap game)
     {
         var nodes = FindObjectsByType<RectTransform>(FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -775,6 +913,8 @@ public sealed class RunSmokeCheck : MonoBehaviour
         FindObjectsByType<Button>(FindObjectsSortMode.None).First(b => b.name == "Deploy pilot").onClick.Invoke(); yield return null;
         game.AddXp(game.XpNeeded); yield return null;
         yield return Capture("16-upgrade-en");
+        Invoke(game, "ChooseUpgrade", 0);
+        if (game.Player != null) Destroy(game.Player.gameObject);
         Invoke(game, "ShowStatePanel", RunState.Menu); yield return null;
         GameSettings.Language = 0; GameSettings.Apply(); yield return null;
 
@@ -785,6 +925,46 @@ public sealed class RunSmokeCheck : MonoBehaviour
         PlayerPrefs.Save();
         GameSettings.Load(); GameSettings.Apply();
         Check(backup.All(p => p.Value.HasValue ? PlayerPrefs.GetInt(p.Key) == p.Value.Value : !PlayerPrefs.HasKey(p.Key)), "Local settings preferences restored after the settings test");
+    }
+
+    private IEnumerator ValidateArchiveSkills(GameBootstrap game, Button[] pilotCards)
+    {
+        var skillPanel = GameObject.Find("Active skill dossier");
+        Check(skillPanel != null, "Pilot archive has a dedicated active skill panel");
+        if (skillPanel == null) yield break;
+
+        int previousLanguage = GameSettings.Language;
+        var previousPilot = game.CurrentCharacter;
+        var skillTexts = skillPanel.GetComponentsInChildren<Text>();
+        for (int language = 0; language <= 1; language++)
+        {
+            string locale = language == 0 ? "ZH" : "EN";
+            GameSettings.Language = language;
+            GameSettings.Apply();
+            foreach (var card in pilotCards)
+            {
+                card.onClick.Invoke();
+                yield return null;
+                Canvas.ForceUpdateCanvases();
+                var pilot = game.CurrentCharacter;
+                int weapon = pilot.WeaponId;
+                var expected = new[] { "主动技能", SignatureRules.Skills[weapon],
+                    $"基础冷却 {SignatureRules.Cooldowns[weapon]:0.#} 秒", SignatureRules.SkillDescription(weapon) };
+                Check(expected.All(source => skillTexts.Any(t => t.text == Localization.Translate(source))),
+                    $"Archive skill for {pilot.Id} shows title, cooldown, and effect in {locale}");
+                if (pilot.Id == CharacterKind.Rin) yield return Capture("01-cryo-skill-" + locale.ToLowerInvariant());
+            }
+        }
+
+        var skillRect = ScreenRect((RectTransform)skillPanel.transform);
+        Check(pilotCards.All(card => !skillRect.Overlaps(ScreenRect((RectTransform)card.transform))),
+            "Archive skill panel stays above all pilot cards");
+        GameSettings.Language = previousLanguage;
+        GameSettings.Apply();
+        var previousCard = pilotCards.FirstOrDefault(card => card.GetComponentsInChildren<Text>()
+            .Any(t => t.text == Localization.Translate(previousPilot.Name)));
+        if (previousCard != null) previousCard.onClick.Invoke();
+        yield return null;
     }
 
     private void AuditEnglish(string label)

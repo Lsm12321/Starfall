@@ -32,12 +32,6 @@ public partial class GameBootstrap : MonoBehaviour
     private readonly bool[] bossRewardsClaimed = new bool[3];
     private readonly Dictionary<string, Sprite> sprites = new Dictionary<string, Sprite>();
     private readonly Dictionary<string, Sprite> shapes = new Dictionary<string, Sprite>();
-    private readonly Text[] weaponLabels = new Text[5];
-    private readonly Text[] weaponRanks = new Text[5];
-    private readonly Image[] weaponIcons = new Image[5];
-    private readonly Image[,] weaponPips = new Image[5, 5];
-    private readonly Image[] weaponEvoChips = new Image[5];
-    private readonly Text[] weaponEvoLabels = new Text[5];
     private Image pilotPortrait;
     private readonly Button[] characterButtons = new Button[5];
     private readonly Image[] characterCardBodies = new Image[5];
@@ -48,6 +42,7 @@ public partial class GameBootstrap : MonoBehaviour
     private Image characterFeaturePortrait, characterFeatureEdge, characterFeatureGlow, characterFeatureWeaponIcon;
     private Text characterFeatureName, characterFeatureCallSign, characterFeatureQuote, characterFeatureStory;
     private Text characterFeatureWeapon, characterFeatureWeaponDesc, characterFeaturePassive, characterFeaturePassiveDesc;
+    private Text characterFeatureSkillLabel, characterFeatureSkill, characterFeatureSkillCooldown, characterFeatureSkillDesc;
     private Text characterFeatureIndex;
     private readonly Image[,] characterStatSegments = new Image[3, 5];
     private readonly Text[] characterStatValues = new Text[3];
@@ -113,7 +108,9 @@ public partial class GameBootstrap : MonoBehaviour
     private Color bannerColor = Color.white;
     private float bannerUntil;
     private Font uiFont, displayFont;
-    private int normalRerolls = 3, weaponRerolls = 1;
+    private const int EncounterEnemyLimit = 110;
+    private const int InitialStatRerolls = 1, InitialSpecialRerolls = 0;
+    private int normalRerolls = InitialStatRerolls, weaponRerolls = InitialSpecialRerolls;
     private Button rerollButton;
     private Text rerollLabel;
     private static bool beginAfterReload;
@@ -139,7 +136,9 @@ public partial class GameBootstrap : MonoBehaviour
         };
         var saved = new Dictionary<string, int>();
         foreach (string key in keep) if (PlayerPrefs.HasKey(key)) saved[key] = PlayerPrefs.GetInt(key);
+        string talentSave = PlayerPrefs.GetString(TalentProgress.SaveKey, "");
         PlayerPrefs.DeleteAll();
+        if (!string.IsNullOrEmpty(talentSave)) PlayerPrefs.SetString(TalentProgress.SaveKey, talentSave);
         foreach (var pair in saved) PlayerPrefs.SetInt(pair.Key, pair.Value);
         PlayerPrefs.SetString("Starfall.SaveBuild", buildId);
         PlayerPrefs.Save();
@@ -150,6 +149,7 @@ public partial class GameBootstrap : MonoBehaviour
         if (Game != null && Game != this) { Destroy(gameObject); return; }
         Game = this;
         ResetSaveForNewBuild();
+        talentProgress = TalentSmokeMode ? new TalentProgress() : TalentProgress.Load();
         InitializeMobileMode();
         var installed = new HashSet<string>(Font.GetOSInstalledFontNames());
         uiFont = PickFont(installed, "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Arial");
@@ -177,6 +177,12 @@ public partial class GameBootstrap : MonoBehaviour
         if (settingsOpen)
         {
             if (Input.GetKeyDown(KeyCode.Escape)) CloseSettings();
+            return;
+        }
+        if (State == RunState.TalentTree) { UpdateTalentTree(); return; }
+        if (exitRunDialog != null)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape)) CloseExitRunDialog();
             return;
         }
         if (State == RunState.CharacterSheet)
@@ -219,12 +225,14 @@ public partial class GameBootstrap : MonoBehaviour
                 {
                     rewardBossStage = pendingBossRewardStage;
                     pendingBossRewardStage = 0;
-                    SetUpgradeChoices(UpgradeFlow.Boss, false, rewardBossStage);
+                    SetUpgradeChoices(rewardBossStage == 1 ? UpgradeFlow.Branch : UpgradeFlow.Boss, false, rewardBossStage);
                 }
                 RefreshUI();
                 return;
             }
+            int previousHealthMinute = GameRules.MinionHealthMinute(Elapsed);
             Elapsed += Time.deltaTime;
+            if (GameRules.MinionHealthMinute(Elapsed) != previousHealthMinute) RefreshMinionHealth();
             spawnTimer -= Time.deltaTime;
             if (spawnTimer <= 0)
             {
@@ -274,7 +282,7 @@ public partial class GameBootstrap : MonoBehaviour
     private void UpdateMusic()
     {
         string music;
-        if (State == RunState.Menu || State == RunState.CharacterSelect) music = "music_menu";
+        if (State == RunState.Menu || State == RunState.CharacterSelect || State == RunState.TalentTree) music = "music_menu";
         else if (victoryPending || State == RunState.Victory) music = "music_victory";
         else if (State == RunState.Defeat) music = "music_defeat";
         else
@@ -431,12 +439,16 @@ public partial class GameBootstrap : MonoBehaviour
 
     private Sprite ArenaSprite(Texture2D texture) => Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .5f), texture.width);
 
+    private void RefreshMinionHealth()
+    {
+        foreach (var enemy in enemies)
+            if (enemy != null) enemy.RefreshMinionHealth(ArenaStage, Elapsed);
+    }
+
     private void SetArenaStage(int stage)
     {
         ArenaStage = Mathf.Clamp(stage, 1, GameRules.BossCount);
-        float healthMultiplier = GameRules.StageMinionHealthBonus(ArenaStage);
-        foreach (var enemy in enemies)
-            if (enemy != null) enemy.SetStageHealthBonus(healthMultiplier);
+        RefreshMinionHealth();
         stageStartedAt = Elapsed;
         if (arenaFloorRenderer == null) return;
         Sprite sprite = arenaStageSprites[ArenaStage - 1];
@@ -558,10 +570,15 @@ public partial class GameBootstrap : MonoBehaviour
             characterFeatureQuote.text = CharacterQuote(selected.Id);
             characterFeatureStory.text = selected.Story;
             characterFeatureWeapon.text = selected.Weapon;
-            characterFeatureWeaponDesc.text = WeaponDescription(selected.WeaponId);
             characterFeatureWeaponIcon.sprite = GetSprite("Icons/" + GameRules.IconAsset(selected.WeaponId));
             characterFeaturePassive.text = PassiveTitle(selected.Id);
             characterFeaturePassiveDesc.text = selected.Passive;
+            int weapon = selected.WeaponId;
+            characterFeatureWeaponDesc.text = SignatureRules.WeaponDescription(weapon);
+            characterFeatureSkill.text = SignatureRules.Skills[weapon];
+            characterFeatureSkillCooldown.text = $"基础冷却 {SignatureRules.Cooldowns[weapon]:0.#} 秒";
+            characterFeatureSkillDesc.text = SignatureRules.SkillDescription(weapon);
+            characterFeatureSkillLabel.color = characterFeatureSkillCooldown.color = selected.Accent;
             characterFeatureIndex.text = ((int)selected.Id + 1).ToString("00") + " / 05";
             for (int s = 0; s < 3; s++)
             {
@@ -581,7 +598,8 @@ public partial class GameBootstrap : MonoBehaviour
             characterCardBars[i].color = isSelected ? profile.Accent : new Color(1, 1, 1, .12f);
             characterCardIndices[i].color = isSelected ? UiKit.TextMain : UiKit.TextDim;
             var rect = (RectTransform)characterButtons[i].transform;
-            rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, isSelected ? 242f : 238f);
+            float cardY = isSelected ? 242f : 238f;
+            rect.anchoredPosition = new Vector2(rect.anchoredPosition.x, cardY - (touchControls ? 19f : 0f));
             var hover = characterButtons[i].GetComponent<UiHover>();
             if (hover != null) { hover.edgeIdle = characterCardEdges[i].color; hover.edgeHot = profile.Accent; }
         }
@@ -611,18 +629,6 @@ public partial class GameBootstrap : MonoBehaviour
         }
     }
 
-    private static string WeaponDescription(int id)
-    {
-        switch (id)
-        {
-            case 0: return "自动锁定最近目标，发射稳定的星弧能量脉冲。";
-            case 1: return "扇形投射多枚高热弹体，适合清理近距离敌潮。";
-            case 2: return "轨道刃围绕驾驶员旋转，接触敌人并可消除弹幕。";
-            case 3: return "电弧在敌群之间跳跃，连续打击多个目标，首个目标额外承受 30% 伤害。";
-            default: return "狙击式冰晶长枪，长弹体高速贯穿并施加霜缓。";
-        }
-    }
-
     private static int StatValue(CharacterKind id, int category) => CharacterRoster.Stat(id, category);
 
     private void StartSelectedRun() => StartRun(SelectedCharacter);
@@ -631,9 +637,19 @@ public partial class GameBootstrap : MonoBehaviour
     {
         if (State != RunState.Upgrade || index < 0 || index >= choices.Count) return;
         var option = choices[index];
-        if (option.Flow == UpgradeFlow.Boss)
+        if (option.Flow == UpgradeFlow.Boss || option.Flow == UpgradeFlow.Branch)
         {
-            ApplyBossReward(rewardBossStage, option.RewardId);
+            if (option.Flow == UpgradeFlow.Branch)
+            {
+                Stats.Branch = option.Id - 200;
+                Effects.WeaponEvolution(Player.transform.position, option.Color);
+            }
+            else
+            {
+                Stats.FinalForm = true;
+                ApplyBossReward(rewardBossStage, option.RewardId);
+                Effects.WeaponEvolution(Player.transform.position, CurrentCharacter.Accent);
+            }
             upgradePanel.SetActive(false); Time.timeScale = 1; State = RunState.Playing;
             if (rewardBossStage < GameRules.BossCount)
             {
@@ -648,33 +664,20 @@ public partial class GameBootstrap : MonoBehaviour
         }
         if (option.Flow == UpgradeFlow.Weapon)
         {
-            if (option.Id >= 0)
-            {
-                if (option.Id >= Stats.Weapons.Length) return;
-                if (option.IsEvolution && Stats.Weapons[option.Id] > 0 && !Stats.EvolvedWeapons[option.Id])
-                {
-                    Stats.EvolvedWeapons[option.Id] = true;
-                    Effects.WeaponEvolution(Player.transform.position, option.Color);
-                    ShowBanner("武器进阶！", option.Color);
-                }
-                else if (!option.IsEvolution && Stats.Weapons[option.Id] == 0)
-                {
-                    // Unlock at level one; later weapon skill ranks remain exclusive to normal upgrades.
-                    Stats.Weapons[option.Id] = 1;
-                    ShowBanner("获得新武器！", option.Color);
-                }
-            }
+            Stats.Affixes[option.Id - 100] = true;
+            Player.OnAffixSelected(option.Id - 100);
         }
-        else if (option.IsWeapon) Stats.Weapons[option.Id] = Mathf.Min(GameRules.MaxWeaponRank, Stats.Weapons[option.Id] + 1);
         else switch (option.Id)
         {
-            case 5: Stats.DamageBonus += GameRules.DamageUpgradeAtRank(Stats.Ranks[5]); Stats.Ranks[5]++; break;
+            case 5:
+                if (Stats.Ranks[5] < GameRules.MaxRank(5))
+                    Stats.Ranks[5]++;
+                break;
             case 6: Stats.HasteBonus += GameRules.HasteUpgradeAtRank(Stats.Ranks[6]); Stats.Ranks[6]++; break;
             case 7: Stats.SpeedBonus += GameRules.SpeedUpgradeAtRank(Stats.Ranks[7]); Stats.Ranks[7]++; break;
             case 8: Stats.CritDamage += GameRules.CritDamageUpgradeAtRank(Stats.Ranks[8]); Stats.Ranks[8]++; break;
             case 9: Stats.Magnet += GameRules.MagnetUpgradeAtRank(Stats.Ranks[9]); Stats.Ranks[9]++; break;
             case 10: Stats.Crit += GameRules.CritUpgradeAtRank(Stats.Ranks[10]); Stats.Ranks[10]++; break;
-            case 11: Stats.Pierce += GameRules.PierceUpgradeAtRank(Stats.Ranks[11]); Stats.Ranks[11]++; break;
             case 12: Stats.Regeneration += GameRules.RegenerationUpgradeAtRank(Stats.Ranks[12]); Stats.Ranks[12]++; break;
             case 13: Stats.Armor += GameRules.ArmorUpgradeAtRank(Stats.Ranks[13]); Stats.Ranks[13]++; break;
             case 14:
@@ -684,6 +687,7 @@ public partial class GameBootstrap : MonoBehaviour
                 Stats.Ranks[14]++;
                 break;
         }
+        if (TryOpenFieldPlanRedraw(option.Id)) return;
         upgradePanel.SetActive(false); Time.timeScale = 1; State = RunState.Playing; Player.Pulse(); RefreshUI();
         TryOpenQueuedLevelReward();
     }
@@ -693,11 +697,15 @@ public partial class GameBootstrap : MonoBehaviour
     public void StartRun(CharacterKind character)
     {
         SelectedCharacter = character; Time.timeScale = 1; State = RunState.Playing; if (statePanel != null) statePanel.SetActive(false);
+        if (upgradePanel != null) upgradePanel.SetActive(false);
         Stats = new RunStats(); CharacterRoster.ApplyLoadout(SelectedCharacter, Stats);
+        InitializeRunTalents();
         if (pilotPortrait != null) pilotPortrait.sprite = SquarePortrait(CurrentCharacter.Portrait);
         Player = new GameObject("Runner").AddComponent<PlayerActor>(); Player.transform.position = Vector3.zero;
         ResetCameraRig();
-        Elapsed = 0; Kills = 0; Level = 1; Xp = 0; spawnTimer = .8f; chestTimer = 32f; lastWave = 1; normalRerolls = 3; weaponRerolls = 1;
+        CombatInk.ResetRun();
+        CombatVfx.ResetRun();
+        Elapsed = 0; Kills = 0; Level = 1; Xp = 0; spawnTimer = .8f; chestTimer = 32f; lastWave = 1;
         bossStarted = false; warnedBossStage = 0; bossWarningUntil = 0f; if (bossWarningPanel != null) bossWarningPanel.SetActive(false); bossTransitionTimer = 0; bossRewardTimer = 0; pendingBossRewardStage = rewardBossStage = 0; victoryPending = false; deathSequence = false; deathSequenceTimer = 0; bossHitStopTimer = 0; BossStage = 0; BossesDefeated = 0; Boss = null; enemies.Clear(); SetArenaStage(1);
         for (int i = 0; i < bossRewardsClaimed.Length; i++) bossRewardsClaimed[i] = false;
         Time.timeScale = 1f;
@@ -709,7 +717,7 @@ public partial class GameBootstrap : MonoBehaviour
     private void PlayAgain() { beginAfterReload = true; continueCharacter = SelectedCharacter; RestartRun(); }
     private void Reroll()
     {
-        if (State != RunState.Upgrade || currentUpgradeFlow == UpgradeFlow.Boss) return;
+        if (State != RunState.Upgrade || fieldPlanFirstPickId >= 0 || currentUpgradeFlow == UpgradeFlow.Boss || currentUpgradeFlow == UpgradeFlow.Branch) return;
         var avoid = new List<int>();
         for (int i = 0; i < choices.Count; i++) avoid.Add(choices[i].Id);
         if (currentUpgradeFlow == UpgradeFlow.Weapon)
@@ -738,15 +746,30 @@ public partial class GameBootstrap : MonoBehaviour
     private bool TryOpenQueuedLevelReward()
     {
         if (State != RunState.Playing || victoryPending || pendingBossRewardStage > 0) return false;
-        bool allWeaponsEvolved = GameRules.AllWeaponsEvolved(Stats);
         while (Xp >= XpNeeded)
         {
             Xp -= XpNeeded;
             Level++;
-            bool weaponMilestone = !allWeaponsEvolved && Level % GameRules.WeaponChoiceInterval == 0;
-            if (SetUpgradeChoices(weaponMilestone ? UpgradeFlow.Weapon : UpgradeFlow.Normal)) return true;
+            bool weaponMilestone = Level <= 36 && Level % GameRules.WeaponChoiceInterval == 0;
+            if (weaponMilestone)
+            {
+                Stats.SignatureRank = 1 + Level / GameRules.WeaponChoiceInterval;
+                ShowBanner(WeaponName(Stats.SignatureWeapon) + Bilingual($"  /  {Stats.SignatureRank:00} 阶", $"  /  RANK {Stats.SignatureRank:00}"), CurrentCharacter.Accent);
+                if (SetUpgradeChoices(UpgradeFlow.Weapon)) return true;
+                continue;
+            }
+            if (SetUpgradeChoices(UpgradeFlow.Normal)) return true;
         }
         return false;
+    }
+
+    public IReadOnlyList<EnemyActor> CombatEnemies => enemies;
+    public bool InCombatView(Vector2 point, float margin = 0f)
+    {
+        Vector3 vp = worldCamera.WorldToViewportPoint(point);
+        float y = margin / (2f * worldCamera.orthographicSize);
+        float x = y / worldCamera.aspect;
+        return vp.z > 0 && vp.x >= -x && vp.x <= 1+x && vp.y >= -y && vp.y <= 1+y;
     }
 
     public List<EnemyActor> Nearby(Vector2 point, float radius, int max = 32, bool sorted = true)
@@ -799,8 +822,37 @@ public partial class GameBootstrap : MonoBehaviour
         for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
         {
             float xx = (x + .5f - size * .5f) / (size * .5f), yy = (y + .5f - size * .5f) / (size * .5f);
-            bool inside = name == "square" ? Mathf.Abs(xx) < .96f && Mathf.Abs(yy) < .96f : name == "diamond" ? Mathf.Abs(xx) + Mathf.Abs(yy) < 1.14f : name == "void_blade" ? Mathf.Abs(xx) < (.18f + Mathf.Abs(yy) * .16f) && Mathf.Abs(yy) < .98f && (Mathf.Abs(yy) > .13f || Mathf.Abs(xx) < .08f) : name == "cryo_lance" || name == "cryo_lance_evolved" ? Mathf.Abs(yy) < .98f && Mathf.Abs(xx) < (.16f + (1f - Mathf.Abs(yy)) * .62f) : name == "pulse_nova" ? xx * xx + yy * yy < .82f || Mathf.Abs(xx) + Mathf.Abs(yy) < .72f : name == "ember_bolt" ? Mathf.Abs(xx) + Mathf.Abs(yy) < 1.04f && yy > -.9f : xx * xx + yy * yy < .91f;
-            if (name == "four_point_star")
+            bool inside;
+            if (name == "square") inside = Mathf.Abs(xx) < .96f && Mathf.Abs(yy) < .96f;
+            else if (name == "diamond") inside = Mathf.Abs(xx) + Mathf.Abs(yy) < 1.14f;
+            else if (name == "ember_bolt") inside = Mathf.Abs(xx) + Mathf.Abs(yy) < 1.04f && yy > -.9f;
+            else inside = xx * xx + yy * yy < .91f;
+            if (name == "pulse_comet" || name == "skill_ember" || name == "ice_signature" || name == "signature_blade")
+            {
+                float v = (yy + 1f) * .5f;
+                float norm;
+                if (name == "pulse_comet")
+                    norm = Mathf.Abs(xx) / Mathf.Max(.06f, Mathf.Sin(v * Mathf.PI) * Mathf.Lerp(.26f, 1.1f, v));
+                else if (name == "skill_ember")
+                    norm = Mathf.Abs(xx + .12f * Mathf.Sin(v * 8)) / Mathf.Max(.06f, Mathf.Sin(v * Mathf.PI) * (.2f + v * 1.2f));
+                else if (name == "ice_signature")
+                    norm = Mathf.Abs(xx) / Mathf.Max(.04f, Mathf.Min(v * 3.2f, (1f - v) * 1.85f)) + (Mathf.Abs(yy) > .96f ? 1 : 0);
+                else
+                    norm = Mathf.Abs(xx - .54f * yy * yy + .18f) / Mathf.Max(.03f, (1f - yy * yy) * .52f);
+                float opacity = 1f - Mathf.SmoothStep(.0f, 1f, Mathf.InverseLerp(.77f, 1.18f, norm));
+                float facet = norm < .25f ? 1f : norm < .57f ? .9f : .69f;
+                texture.SetPixel(x, y, new Color(facet, facet, facet, opacity));
+            }
+            else if (name == "health_heart")
+            {
+                float lobe = new Vector2(Mathf.Abs(xx) - .40f, yy - .30f).magnitude - .566f;
+                float tip = (Mathf.Abs(xx) + Mathf.Abs(yy + .10f) - .80f) * .7071f;
+                float edge = Mathf.Min(lobe, tip);
+                Color red = Color.Lerp(new Color(.75f, .04f, .13f), new Color(1f, .23f, .30f), Mathf.InverseLerp(-.9f, .86f, yy));
+                red.a = Mathf.Clamp01(.5f - edge * size * .5f);
+                texture.SetPixel(x, y, red);
+            }
+            else if (name == "four_point_star")
             {
                 float edge = Mathf.Sqrt(Mathf.Abs(xx)) + Mathf.Sqrt(Mathf.Abs(yy));
                 texture.SetPixel(x, y, new Color(1f, 1f, 1f, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.96f, 1.03f, edge))));
@@ -821,7 +873,7 @@ public partial class GameBootstrap : MonoBehaviour
     private void SpawnEnemy()
     {
         enemies.RemoveAll(e => e == null);
-        if (Player == null || enemies.Count >= 110) return;
+        if (Player == null || enemies.Count >= EncounterEnemyLimit) return;
         Vector2 position = Vector2.zero;
         for (int attempt = 0; attempt < 12; attempt++)
         {
@@ -836,15 +888,15 @@ public partial class GameBootstrap : MonoBehaviour
     private void SpawnEnemy(EnemyKind kind, Vector2 position)
     {
         var enemy = new GameObject(kind.ToString()).AddComponent<EnemyActor>();
-        float difficulty = GameRules.EnemyTimeMultiplier(Elapsed) * GameRules.BossEnemyMultiplier(BossesDefeated) * GameRules.EnemyStageHealthMultiplier(BossesDefeated);
+        float difficulty = GameRules.EnemyTimeMultiplier(Elapsed) * GameRules.BossEnemyMultiplier(BossesDefeated) * GameRules.EnemyCombatGrowthMultiplier(BossesDefeated);
         enemy.Setup(kind, position, difficulty, 0, GameRules.EnemyStageAttackMultiplier(BossesDefeated),
-            GameRules.StageMinionHealthBonus(ArenaStage));
+            ArenaStage, Elapsed);
         enemies.Add(enemy);
     }
     public void SpawnBossAdds(Vector2 center, int count)
     {
         enemies.RemoveAll(e => e == null);
-        for (int i = 0; i < count && enemies.Count < 110; i++)
+        for (int i = 0; i < count && enemies.Count < EncounterEnemyLimit; i++)
         {
             float angle = (i * 137.5f + Time.time * 35f) * Mathf.Deg2Rad;
             Vector2 position = GameRules.Clamp(center + new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * 2.8f);
@@ -853,6 +905,7 @@ public partial class GameBootstrap : MonoBehaviour
     }
     private void SpawnBoss()
     {
+        Player?.ResetEmergencyCharge();
         BossStage = Mathf.Clamp(BossesDefeated + 1, 1, GameRules.BossCount);
         bossStarted = true; bossTransitionTimer = 0; bossPanel.SetActive(true);
         bossHeader.text = BossName(BossStage); bossHeader.color = GameRules.BossColor(BossStage);
@@ -874,6 +927,7 @@ public partial class GameBootstrap : MonoBehaviour
     public void OpenChest() { if (!IsCombatActive) return; Player.Heal(12); SetUpgradeChoices(true); }
     public void RegisterKill(EnemyActor enemy)
     {
+        if (Player != null) Player.OnSignatureKill(enemy.transform.position);
         if (enemy.Kind != EnemyKind.Boss) { Kills++; return; }
         int stage = Mathf.Clamp(enemy.BossStage, 1, GameRules.BossCount);
         Boss = null; BossesDefeated = Mathf.Max(BossesDefeated, stage);
@@ -930,7 +984,8 @@ public partial class GameBootstrap : MonoBehaviour
     public void Finish(bool victory)
     {
         if (State == RunState.Victory || State == RunState.Defeat) return;
-        if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "--smoke-test") < 0)
+        SettleStarSouls();
+        if (!TalentSmokeMode)
         {
             PlayerPrefs.SetInt("Starfall.BestKills", Mathf.Max(Kills, PlayerPrefs.GetInt("Starfall.BestKills", 0)));
             if (victory) PlayerPrefs.SetInt("Starfall.Wins", PlayerPrefs.GetInt("Starfall.Wins", 0) + 1);

@@ -87,7 +87,9 @@ public static class Effects
     public static void FloatingNumber(Vector3 position, string text, Color tint, FloatingNumberTier tier)
     {
         if (!ShowDamageNumbers) return;
-        var canvas = UiCanvas(); if (canvas == null) return;
+        var canvas = UiCanvas();
+        var layer = GameBootstrap.Game != null ? GameBootstrap.Game.CombatNumberLayer : null;
+        if (canvas == null || layer == null) return;
         var obj = TakeFromPool(LabelPool);
         if (obj == null)
         {
@@ -95,7 +97,7 @@ public static class Effects
             obj.AddComponent<FloatingLabel>();
         }
         else obj.SetActive(true);
-        obj.transform.SetParent(canvas.transform, false); obj.transform.SetAsLastSibling();
+        obj.transform.SetParent(layer, false); obj.transform.SetAsLastSibling();
         var rect = obj.GetComponent<RectTransform>(); rect.sizeDelta = new Vector2(160, 36); rect.localScale = Vector3.one;
         bool critical = tier == FloatingNumberTier.Critical;
         bool fatal = tier == FloatingNumberTier.Fatal;
@@ -162,129 +164,12 @@ public static class Effects
     // Evolved weapons use their own visual language. These helpers deliberately
     // avoid the ordinary Burst/Ring/Arc effects so an evolved attack reads as a
     // new weapon rather than a recoloured copy of its base form.
-    public static void EvolvedPulseVolley(Vector3 origin, Vector2 direction)
-    {
-        Color core = new Color(.55f, 1f, 1f, .95f);
-        for (int i = -1; i <= 1; i++)
-        {
-            Vector2 ray = Quaternion.Euler(0, 0, i * 16f) * direction;
-            CreateBeam(origin + (Vector3)ray * .24f, origin + (Vector3)ray * 1.15f, core, .11f, .06f, .13f);
-            CreateGlyph(origin + (Vector3)ray * .42f, core, .12f, .09f);
-        }
-        CreateGlyph(origin + (Vector3)direction * .74f, Color.white, .18f, .14f);
-    }
-
-    public static void EvolvedScatterVolley(Vector3 origin, Vector2 direction)
-    {
-        Color ember = new Color(1f, .56f, .16f, .95f);
-        Vector2 side = new Vector2(-direction.y, direction.x);
-        CreateBeam(origin + (Vector3)side * .18f, origin + (Vector3)(direction * .82f + side * .42f), ember, .09f, .025f, .18f);
-        CreateBeam(origin - (Vector3)side * .18f, origin + (Vector3)(direction * .82f - side * .42f), new Color(1f, .9f, .3f, .9f), .09f, .025f, .18f);
-        for (int i = 0; i < 5; i++)
-        {
-            Vector2 ray = Quaternion.Euler(0, 0, Random.Range(-24f, 24f)) * direction;
-            CreateGlyph(origin + (Vector3)ray * Random.Range(.24f, .62f), ember, Random.Range(.06f, .12f), .2f);
-        }
-    }
-
-    public static Transform CreateEvolvedBlade(Vector3 position, float scale)
-    {
-        var root = new GameObject("Evolved void blade").transform;
-        root.position = position;
-        var blade = Sprite("Void blade core", root, GameBootstrap.Game.Shape("void_blade"), new Color(.86f, .68f, 1f, .98f), Vector3.zero, Vector3.one * scale, 13);
-        Sprite("Void blade edge", root, GameBootstrap.Game.Shape("void_blade"), new Color(.35f, .9f, 1f, .42f), new Vector3(0, 0, -.01f), Vector3.one * (scale * 1.26f), 12);
-        root.gameObject.AddComponent<BladeTrail>().Setup(blade, new Color(.7f, .4f, 1f, .7f));
-        return root;
-    }
-
-    public static void EvolvedBladeDispel(Vector3 position)
-    {
-        Color violet = new Color(.82f, .5f, 1f, .9f);
-        for (int i = 0; i < 6; i++)
-        {
-            float angle = i * 60f * Mathf.Deg2Rad;
-            Vector2 ray = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            CreateBeam(position + (Vector3)ray * .12f, position + (Vector3)ray * .62f, violet, .065f, .015f, .22f);
-        }
-        CreateGlyph(position, Color.white, .19f, .2f);
-    }
-
-    public static void EvolvedBladeHit(Vector3 position, Vector2 direction)
-    {
-        Vector2 side = new Vector2(-direction.y, direction.x);
-        Vector3 center = position + (Vector3)direction * .2f;
-        CreateBeam(center - (Vector3)side * .34f, center + (Vector3)side * .34f, new Color(.9f, .66f, 1f, .94f), .09f, .015f, .18f);
-        CreateBeam(center - (Vector3)side * .24f + (Vector3)direction * .1f, center + (Vector3)side * .24f - (Vector3)direction * .1f, new Color(.4f, .92f, 1f, .8f), .045f, .008f, .14f);
-        CreateGlyph(center, Color.white, .12f, .12f);
-    }
-
-    public static void EvolvedArc(Vector3 start, Vector3 end, int branch)
-    {
-        Color electric = branch % 2 == 0 ? new Color(.35f, 1f, .94f, .96f) : new Color(.7f, .47f, 1f, .96f);
-        Vector2 delta = end - start;
-        Vector2 normal = delta.sqrMagnitude < .01f ? Vector2.up : new Vector2(-delta.y, delta.x).normalized;
-        CreateBeam(start, end, electric, .13f, .035f, .2f, 11, normal, .42f);
-        CreateBeam(start + (Vector3)normal * .04f, end - (Vector3)normal * .04f, Color.white, .035f, .012f, .16f, 7, normal, -.24f);
-        CreateGlyph(end, electric, .13f, .16f);
-    }
-
-    public static void EvolvedCryoLaunch(Vector3 origin, Vector2 direction)
-    {
-        Color ice = new Color(.52f, .94f, 1f, .95f);
-        Vector2 side = new Vector2(-direction.y, direction.x);
-        CreateBeam(origin - (Vector3)side * .24f, origin + (Vector3)direction * .78f - (Vector3)side * .08f, ice, .07f, .025f, .24f);
-        CreateBeam(origin + (Vector3)side * .24f, origin + (Vector3)direction * .78f + (Vector3)side * .08f, Color.white, .07f, .025f, .24f);
-        for (int i = 0; i < 4; i++)
-        {
-            Vector2 ray = Quaternion.Euler(0, 0, (i - 1.5f) * 32f) * direction;
-            CreateGlyph(origin + (Vector3)ray * Random.Range(.25f, .65f), ice, Random.Range(.055f, .105f), .26f);
-        }
-    }
-
-    public static void EvolvedCryoSlow(Vector3 position)
-    {
-        Color ice = new Color(.52f, .94f, 1f, .8f);
-        for (int i = 0; i < 4; i++)
-        {
-            float angle = (45f + i * 90f) * Mathf.Deg2Rad;
-            Vector2 ray = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
-            CreateBeam(position + (Vector3)ray * .12f, position + (Vector3)ray * .43f, ice, .055f, .008f, .34f);
-            CreateGlyph(position + (Vector3)ray * .3f, Color.white, .065f, .32f);
-        }
-    }
-
-    public static void EvolvedCryoTick(Vector3 position)
+    public static void FrostTick(Vector3 position)
     {
         for (int i = 0; i < 3; i++)
         {
             Vector2 shard = Random.insideUnitCircle.normalized * Random.Range(.12f, .3f);
             CreateGlyph(position + (Vector3)shard, new Color(.6f, .96f, 1f, .85f), Random.Range(.045f, .075f), .22f);
-        }
-    }
-
-    public static void EvolvedProjectileImpact(Vector3 position, string projectileShape)
-    {
-        if (projectileShape == "pulse_nova")
-        {
-            for (int i = 0; i < 6; i++)
-            {
-                Vector2 ray = Quaternion.Euler(0, 0, i * 60f) * Vector2.right;
-                CreateBeam(position, position + (Vector3)ray * .48f, new Color(.4f, 1f, 1f, .82f), .06f, .008f, .18f);
-            }
-            CreateGlyph(position, Color.white, .16f, .18f);
-        }
-        else if (projectileShape == "ember_bolt")
-        {
-            for (int i = 0; i < 7; i++) CreateGlyph(position, new Color(1f, .5f + Random.value * .35f, .12f, .9f), Random.Range(.05f, .11f), .2f);
-        }
-        else if (projectileShape == "cryo_lance_evolved")
-        {
-            for (int i = 0; i < 8; i++)
-            {
-                Vector2 ray = Quaternion.Euler(0, 0, i * 45f) * Vector2.right;
-                CreateBeam(position, position + (Vector3)ray * .58f, new Color(.48f, .9f, 1f, .86f), .065f, .008f, .25f);
-            }
-            CreateGlyph(position, Color.white, .2f, .22f);
         }
     }
 
@@ -350,23 +235,6 @@ public sealed class ParticleFade : MonoBehaviour
         float dt = Time.deltaTime; transform.position += (Vector3)(velocity * dt); velocity *= 1 - dt * 2.8f; remaining -= dt;
         if (spriteRenderer != null) spriteRenderer.color = new Color(spriteRenderer.color.r, spriteRenderer.color.g, spriteRenderer.color.b, Mathf.Clamp01(remaining / lifetime));
         transform.localScale *= 1 - dt * 1.4f; if (remaining <= 0) Effects.ReleaseSpark(gameObject);
-    }
-}
-
-public sealed class BladeTrail : MonoBehaviour
-{
-    private SpriteRenderer source;
-    private Color tint;
-    private float timer;
-    public void Setup(SpriteRenderer blade, Color trailColor) { source = blade; tint = trailColor; }
-    private void Update()
-    {
-        timer -= Time.deltaTime;
-        if (source == null || timer > 0) return;
-        timer = .045f;
-        var echo = new GameObject("Void blade afterimage"); echo.transform.position = source.transform.position; echo.transform.rotation = source.transform.rotation; echo.transform.localScale = source.transform.lossyScale;
-        var renderer = echo.AddComponent<SpriteRenderer>(); renderer.sprite = source.sprite; renderer.color = tint; renderer.sortingOrder = 11;
-        echo.AddComponent<ParticleFade>().Setup(Vector2.zero, .16f);
     }
 }
 
